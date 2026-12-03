@@ -1,0 +1,209 @@
+# -*- coding: utf-8 -*-
+"""Moteurs métier ISSINDUST v7 (portés de v6.5.2, corrigés et étendus)."""
+from __future__ import annotations
+
+import math
+from typing import Iterable
+
+from .config import Config
+
+
+class MoteurFinancier:
+    @staticmethod
+    def ligne_ht(qte: float, prix_unitaire: float, remise_pct: float = 0) -> float:
+        return round(float(qte) * float(prix_unitaire) * (1 - float(remise_pct or 0) / 100), 2)
+
+    @staticmethod
+    def tva(montant_ht: float, taux: float = Config.TVA_NORMAL) -> float:
+        return round(float(montant_ht) * float(taux), 2)
+
+    @staticmethod
+    def totaux_document(lignes: list[dict]) -> dict:
+        ht = sum(MoteurFinancier.ligne_ht(l.get("quantite", 0), l.get("prix_unitaire", 0), l.get("remise_pct", 0)) for l in lignes)
+        tva = sum(
+            MoteurFinancier.ligne_ht(l.get("quantite", 0), l.get("prix_unitaire", 0), l.get("remise_pct", 0)) * float(l.get("tva_taux", 0.19) or 0)
+            for l in lignes
+        )
+        ht, tva = round(ht, 2), round(tva, 2)
+        return {"montant_ht": ht, "montant_tva": tva, "montant_ttc": round(ht + tva, 2)}
+
+    @staticmethod
+    def droit_timbre(montant_ttc: float, mode_paiement: str, taux_pct: float = 0.0, plafond: float = 0.0) -> float:
+        if taux_pct <= 0 or "esp" not in (mode_paiement or "").lower():
+            return 0.0
+        dt = round(float(montant_ttc) * taux_pct / 100, 2)
+        if plafond > 0:
+            dt = min(dt, plafond)
+        return dt
+
+
+class MoteurStock:
+    @staticmethod
+    def point_commande(conso_jour: float, delai_jours: float, stock_secu: float) -> float:
+        return float(conso_jour) * float(delai_jours) + float(stock_secu)
+
+
+class MoteurABC:
+    @staticmethod
+    def classifier(articles_valeurs: Iterable[tuple[str, float]]) -> dict[str, str]:
+        valeurs = [(aid, float(val or 0)) for aid, val in articles_valeurs]
+        total = sum(v for _, v in valeurs) or 1.0
+        result: dict[str, str] = {}
+        cumul = 0.0
+        for article_id, valeur in sorted(valeurs, key=lambda x: x[1], reverse=True):
+            cumul += valeur
+            pct = cumul / total * 100
+            result[article_id] = "A" if pct <= 80 else ("B" if pct <= 95 else "C")
+        return result
+
+
+class MoteurPortfolio:
+    @staticmethod
+    def optimiser(fournisseurs: list[dict]) -> list[float]:
+        if not fournisseurs:
+            return []
+        max_prix = max(float(f.get("prix", 0) or 0) for f in fournisseurs) or 1
+        max_delai = max(float(f.get("delai", 0) or 0) for f in fournisseurs) or 1
+        scores = []
+        for f in fournisseurs:
+            score = (
+                (float(f.get("qualite", 5) or 5) / 10 * 0.50)
+                + (1 - float(f.get("prix", 0) or 0) / max_prix) * 0.30
+                + (1 - float(f.get("delai", 15) or 15) / max_delai) * 0.20
+            )
+            scores.append(max(0.0, score))
+        total = sum(scores) or 1.0
+        return [s / total for s in scores]
+
+
+def run_monte_carlo(ca_base: float, marge_pct: float, resultat_net_base: float, iterations: int = 2000):
+    try:
+        import numpy as np
+    except Exception:
+        return None
+    ca_base = float(ca_base)
+    marge = float(marge_pct) / 100
+    charges_fixes = ca_base * marge - float(resultat_net_base)
+    if charges_fixes < 0:
+        raise ValueError("Incohérence : résultat net supérieur au CA×marge. Vérifiez les saisies.")
+    ca_sim = np.random.normal(ca_base, ca_base * 0.20, int(iterations))
+    return ca_sim * marge - charges_fixes
+
+
+class MoteurEquipement:
+    @staticmethod
+    def cout_total(prix_ht: float, tva_taux: float = 0.19, frais_livraison: float = 0) -> float:
+        return round(float(prix_ht or 0) * (1 + float(tva_taux or 0)) + float(frais_livraison or 0), 2)
+
+    @staticmethod
+    def score_offres(offres: list[dict]) -> list[dict]:
+        if not offres:
+            return []
+        couts = [MoteurEquipement.cout_total(o.get("prix_ht", 0), o.get("tva_taux", 0.19), o.get("frais_livraison", 0)) for o in offres]
+        delais = [float(o.get("delai_jours", 30) or 30) for o in offres]
+        conso = [float(o.get("consommation_kw", 0) or 0) for o in offres]
+        max_cout, min_cout = max(couts), min(couts)
+        max_delai, min_delai = max(delais), min(delais)
+        max_conso, min_conso = max(conso), min(conso)
+        scored = []
+        for offre, cout, delai, kw in zip(offres, couts, delais, conso):
+            prix_score = 100 if max_cout == min_cout else 100 * (max_cout - cout) / (max_cout - min_cout)
+            delai_score = 100 if max_delai == min_delai else 100 * (max_delai - delai) / (max_delai - min_delai)
+            conso_score = 100 if max_conso == min_conso else 100 * (max_conso - kw) / (max_conso - min_conso)
+            qualite = float(offre.get("note_qualite", 5) or 5) * 10
+            sav = float(offre.get("note_sav", 5) or 5) * 10
+            efficacite = float(offre.get("note_efficacite", 5) or 5) * 10
+            garantie_score = min(100, float(offre.get("garantie_mois", 12) or 12) / 36 * 100)
+            score = (
+                prix_score * 0.25 + qualite * 0.20 + efficacite * 0.18 + sav * 0.15
+                + delai_score * 0.10 + garantie_score * 0.07 + conso_score * 0.05
+            )
+            item = dict(offre)
+            item["cout_total"] = cout
+            item["score_global"] = round(score, 2)
+            item["decision"] = "RECOMMANDÉ" if score >= 75 else ("ACCEPTABLE" if score >= 60 else "À NÉGOCIER/ÉVITER")
+            scored.append(item)
+        return sorted(scored, key=lambda x: x["score_global"], reverse=True)
+
+    @staticmethod
+    def roi_annuel(gain_ca_annuel: float, economie_couts_annuelle: float, investissement_total: float) -> float:
+        inv = float(investissement_total or 0)
+        if inv <= 0:
+            return 0.0
+        return round((float(gain_ca_annuel or 0) + float(economie_couts_annuelle or 0)) / inv * 100, 2)
+
+    @staticmethod
+    def payback_mois(gain_ca_annuel: float, economie_couts_annuelle: float, investissement_total: float) -> float:
+        flux_mensuel = (float(gain_ca_annuel or 0) + float(economie_couts_annuelle or 0)) / 12
+        if flux_mensuel <= 0:
+            return 0.0
+        return round(float(investissement_total or 0) / flux_mensuel, 1)
+
+
+class MoteurVerre:
+    @staticmethod
+    def surface_m2(largeur_mm: float, hauteur_mm: float, quantite: int = 1) -> float:
+        return round((float(largeur_mm) * float(hauteur_mm) / 1_000_000) * int(quantite), 4)
+
+    @staticmethod
+    def plan_stats(largeur_feuille_mm: float, hauteur_feuille_mm: float, pieces: list[dict], cout_m2: float = 0, marge_pct: float = 35) -> dict:
+        surface_feuille = MoteurVerre.surface_m2(largeur_feuille_mm, hauteur_feuille_mm)
+        if surface_feuille <= 0:
+            raise ValueError("Dimensions de feuille invalides.")
+        surface_utile = sum(MoteurVerre.surface_m2(p["largeur"], p["hauteur"], int(p.get("quantite", 1))) for p in pieces)
+        nb_feuilles = max(1, int(math.ceil(surface_utile / surface_feuille)))
+        surface_dispo = surface_feuille * nb_feuilles
+        surface_chute = max(0.0, surface_dispo - surface_utile)
+        rendement = (surface_utile / surface_dispo * 100) if surface_dispo else 0
+        cout_matiere = surface_dispo * float(cout_m2 or 0)
+        prix_recommande = cout_matiere * (1 + float(marge_pct or 0) / 100)
+        return {
+            "surface_feuille": round(surface_feuille, 4),
+            "surface_utile": round(surface_utile, 4),
+            "nb_feuilles": nb_feuilles,
+            "surface_chute": round(surface_chute, 4),
+            "rendement_pct": round(rendement, 2),
+            "cout_matiere": round(cout_matiere, 2),
+            "prix_recommande": round(prix_recommande, 2),
+            "statut": "EXCELLENT" if rendement >= 88 else ("BON" if rendement >= 82 else ("ACCEPTABLE" if rendement >= 75 else "À_OPTIMISER")),
+        }
+
+
+class MoteurBATNA:
+    WEIGHTS = {
+        "technique": 0.20, "prix": 0.15, "sav": 0.15, "garantie": 0.10,
+        "pieces": 0.10, "delai": 0.10, "formation": 0.10, "references": 0.05, "paiement": 0.05,
+    }
+
+    @staticmethod
+    def score(technique=3, prix=3, sav=3, garantie=3, pieces=3, delai=3, formation=3, references=3, paiement=3) -> float:
+        vals = locals()
+        return round(sum(float(vals[k]) * w for k, w in MoteurBATNA.WEIGHTS.items()), 2)
+
+    @staticmethod
+    def decision(score: float) -> str:
+        if score >= 4.2:
+            return "RETENIR"
+        if score >= 3.5:
+            return "NÉGOCIER"
+        if score >= 3.0:
+            return "BATNA_SECOURS"
+        return "ÉVITER"
+
+    @staticmethod
+    def cout_rendu(prix_machine=0, transport_international=0, assurance=0, douane=0, transit=0, transport_local=0, installation=0, formation=0) -> float:
+        return round(sum(float(x or 0) for x in [prix_machine, transport_international, assurance, douane, transit, transport_local, installation, formation]), 2)
+
+
+class MoteurCashflow:
+    @staticmethod
+    def previsionnel_12_mois(ca_mensuel: float, marge_pct: float, charges_fixes_mensuelles: float, encaissement_delai_mois: int = 1) -> list[dict]:
+        out = []
+        ca = float(ca_mensuel)
+        for m in range(1, 13):
+            encaissement = ca if m - encaissement_delai_mois <= 0 else ca * (0.7 if m - encaissement_delai_mois == 1 else 0.95)
+            marge = encaissement * float(marge_pct) / 100
+            net = marge - float(charges_fixes_mensuelles)
+            out.append({"mois": m, "ca": round(ca, 2), "encaissement": round(encaissement, 2), "marge": round(marge, 2), "resultat": round(net, 2)})
+            ca *= 1.02
+        return out

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ISSINDUST-SPI v7 NEXUS</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-theme="dark">
+<div id="app">
+  <div id="login-view" class="login-wrap hidden">
+    <div class="login-card">
+      <div class="login-logo">◈</div>
+      <h1>ISSINDUST-SPI</h1>
+      <p class="login-sub">v7.0 NEXUS — Système de Pilotage Industriel<br>Transformation de verre plat · Béjaïa, Algérie</p>
+      <form id="login-form">
+        <input type="text" id="login-user" placeholder="Identifiant" autocomplete="username" required>
+        <input type="password" id="login-pass" placeholder="Mot de passe" autocomplete="current-password" required>
+        <button type="submit" class="btn btn-primary btn-block">Connexion</button>
+        <p id="login-error" class="error hidden"></p>
+      </form>
+      <p class="login-foot">ISO 9001:2026 · TVA 19 %/9 % · SQLite local</p>
+    </div>
+  </div>
+
+  <div id="main-view" class="hidden">
+    <aside id="sidebar">
+      <div class="side-head">
+        <span class="side-logo">◈</span>
+        <span class="side-title">ISSINDUST<b>SPI</b></span>
+        <span class="side-version" id="side-version"></span>
+      </div>
+      <nav id="side-nav"></nav>
+      <div class="side-foot">
+        <button id="btn-theme" class="btn btn-ghost btn-sm" title="Thème clair/sombre">◐ Thème</button>
+        <button id="btn-pwd" class="btn btn-ghost btn-sm">Mot de passe</button>
+        <button id="btn-logout" class="btn btn-ghost btn-sm">Quitter</button>
+      </div>
+    </aside>
+    <main id="main">
+      <header id="topbar">
+        <button id="btn-palette" class="btn btn-ghost btn-sm" title="Palette de commandes (Ctrl+K)">⌘ Recherche <kbd>Ctrl K</kbd></button>
+        <span id="topbar-user" class="topbar-user"></span>
+      </header>
+      <div id="content"></div>
+    </main>
+  </div>
+
+  <div id="palette" class="palette-wrap hidden">
+    <div class="palette">
+      <input type="text" id="palette-input" placeholder="Aller à… (module, modèle, action)">
+      <div id="palette-results"></div>
+    </div>
+  </div>
+
+  <div id="modal" class="modal-wrap hidden">
+    <div class="modal-card">
+      <div class="modal-head"><h3 id="modal-title"></h3><button id="modal-close" class="btn btn-ghost">✕</button></div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden"></div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
