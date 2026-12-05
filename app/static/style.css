@@ -44,7 +44,8 @@ label { display: block; font-size: 11px; font-weight: 600; color: var(--i-muted)
   background: radial-gradient(1200px 600px at 50% -10%, rgba(59,130,246,.12), transparent), var(--i-bg); }
 .login-card { background: var(--i-panel); border: 1px solid var(--i-border); border-radius: 16px;
   padding: 40px; width: 380px; box-shadow: var(--i-shadow); text-align: center; }
-.login-logo { font-size: 40px; color: var(--i-accent); }
+.login-logo img { width: 200px; max-width: 100%; height: auto; display: block;
+  margin: 0 auto; border-radius: 10px; border: 1px solid var(--i-border); }
 .login-card h1 { font-size: 22px; margin-top: 8px; letter-spacing: .02em; }
 .login-sub { color: var(--i-muted); font-size: 12px; margin: 8px 0 20px; line-height: 1.6; }
 .login-card input { text-align: left; margin-bottom: 10px; }
@@ -54,8 +55,10 @@ label { display: block; font-size: 11px; font-weight: 600; color: var(--i-muted)
 #main-view { display: flex; min-height: 100vh; }
 #sidebar { width: 230px; background: var(--i-panel); border-right: 1px solid var(--i-border);
   display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
-.side-head { display: flex; align-items: baseline; gap: 8px; padding: 16px 16px 8px; }
-.side-logo { color: var(--i-accent); font-size: 18px; }
+.side-head { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px 16px 8px; }
+.side-logo { width: 112px; max-width: 100%; height: auto; display: block;
+  border-radius: 6px; border: 1px solid var(--i-border); }
+.side-head-row { display: flex; align-items: baseline; gap: 8px; width: 100%; }
 .side-title { font-weight: 700; letter-spacing: .02em; }
 .side-title b { color: var(--i-accent); }
 .side-version { margin-left: auto; font-size: 10px; color: var(--i-muted); }

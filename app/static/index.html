@@ -10,25 +10,27 @@
 <div id="app">
   <div id="login-view" class="login-wrap hidden">
     <div class="login-card">
-      <div class="login-logo">◈</div>
+      <div class="login-logo"><img src="/static/logo_issindust.png" alt="Logo ISSINDUST"></div>
       <h1>ISSINDUST-SPI</h1>
-      <p class="login-sub">v7.0 NEXUS — Système de Pilotage Industriel<br>Transformation de verre plat · Béjaïa, Algérie</p>
+      <p class="login-sub">v7.0 NEXUS — Système de Pilotage Industriel</p>
       <form id="login-form">
         <input type="text" id="login-user" placeholder="Identifiant" autocomplete="username" required>
         <input type="password" id="login-pass" placeholder="Mot de passe" autocomplete="current-password" required>
         <button type="submit" class="btn btn-primary btn-block">Connexion</button>
         <p id="login-error" class="error hidden"></p>
       </form>
-      <p class="login-foot">ISO 9001:2026 · TVA 19 %/9 % · SQLite local</p>
+      <p class="login-foot">ISO 9001:2026</p>
     </div>
   </div>
 
   <div id="main-view" class="hidden">
     <aside id="sidebar">
       <div class="side-head">
-        <span class="side-logo">◈</span>
-        <span class="side-title">ISSINDUST<b>SPI</b></span>
-        <span class="side-version" id="side-version"></span>
+        <img class="side-logo" src="/static/logo_issindust.png" alt="ISSINDUST">
+        <div class="side-head-row">
+          <span class="side-title">ISSINDUST<b>SPI</b></span>
+          <span class="side-version" id="side-version"></span>
+        </div>
       </div>
       <nav id="side-nav"></nav>
       <div class="side-foot">
