@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import hashlib
 import logging
 import os
 import sqlite3
@@ -52,7 +53,8 @@ class DB:
                 FOREIGN KEY (username) REFERENCES utilisateurs(username))""",
             """CREATE TABLE IF NOT EXISTS logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, ts DATETIME DEFAULT CURRENT_TIMESTAMP,
-                user TEXT, action TEXT, entity TEXT, entity_id TEXT, details TEXT)""",
+                user TEXT, action TEXT, entity TEXT, entity_id TEXT, details TEXT,
+                prev_hash TEXT DEFAULT '', entry_hash TEXT DEFAULT '')""",
             "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)",
             """CREATE TABLE IF NOT EXISTS user_permissions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, module TEXT NOT NULL,
@@ -92,7 +94,16 @@ class DB:
             stmts.append(f"CREATE TABLE IF NOT EXISTS {model} (id TEXT PRIMARY KEY, {', '.join(cols)}{audit})")
         for s in stmts:
             self.conn.execute(s)
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self) -> None:
+        """Migrations incrémentales (v7 -> v8) sans casser les bases existantes."""
+        log_cols = {r["name"] for r in self.rows("PRAGMA table_info(logs)")}
+        if "prev_hash" not in log_cols:
+            self.conn.execute("ALTER TABLE logs ADD COLUMN prev_hash TEXT DEFAULT ''")
+        if "entry_hash" not in log_cols:
+            self.conn.execute("ALTER TABLE logs ADD COLUMN entry_hash TEXT DEFAULT ''")
 
     def seed(self) -> None:
         if self.scalar("SELECT COUNT(*) FROM utilisateurs") == 0:
@@ -184,9 +195,37 @@ class DB:
         return f"{prefix}-{year}-{n:04d}"
 
     def log(self, user: str, action: str, entity: str = "", entity_id: str = "", details: str = "") -> None:
-        self.execute("INSERT INTO logs (user, action, entity, entity_id, details) VALUES (?,?,?,?,?)",
-                     (user, action, entity, entity_id, details))
+        with self.lock:
+            prev = self.cur.execute("SELECT entry_hash FROM logs ORDER BY id DESC LIMIT 1").fetchone()
+            prev_hash = prev[0] if prev and prev[0] else "GENESIS"
+            self.cur.execute(
+                "INSERT INTO logs (user, action, entity, entity_id, details, prev_hash, entry_hash) "
+                "VALUES (?,?,?,?,?,?, 'PENDING')",
+                (user, action, entity, entity_id, details, prev_hash))
+            row_id = self.cur.lastrowid
+            row = self.cur.execute(
+                "SELECT ts, user, action, entity, entity_id, details, prev_hash FROM logs WHERE id=?", (row_id,)).fetchone()
+            entry_hash = Security.audit_hash(prev_hash, str(row["ts"]), str(row["user"] or ""),
+                                             str(row["action"] or ""), str(row["entity"] or ""),
+                                             str(row["entity_id"] or ""), str(row["details"] or ""))
+            self.cur.execute("UPDATE logs SET entry_hash=? WHERE id=?", (entry_hash, row_id))
+            self.conn.commit()
         logging.info("%s | %s | %s | %s", user, action, entity, entity_id)
+
+    def verify_audit_chain(self) -> dict:
+        """Vérifie la chaîne de hachage de l'audit (preuve d'intégrité v8).
+        Toute modification ou suppression d'une entrée historique casse la chaîne."""
+        rows = self.rows("SELECT id, ts, user, action, entity, entity_id, details, prev_hash, entry_hash FROM logs ORDER BY id")
+        prev = "GENESIS"
+        for r in rows:
+            expected = Security.audit_hash(prev, str(r["ts"]), str(r["user"] or ""), str(r["action"] or ""),
+                                           str(r["entity"] or ""), str(r["entity_id"] or ""), str(r["details"] or ""))
+            if r["prev_hash"] != prev or r["entry_hash"] != expected:
+                return {"integre": False, "entrees_verifiees": len(rows), "premiere_anomalie_id": r["id"],
+                        "message": f"Chaîne d'audit rompue à l'entrée #{r['id']}"}
+            prev = r["entry_hash"]
+        return {"integre": True, "entrees_verifiees": len(rows), "premiere_anomalie_id": None,
+                "message": f"Chaîne d'audit intègre ({len(rows)} entrées vérifiées)"}
 
     def backup(self) -> str:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -194,7 +233,10 @@ class DB:
         dst = sqlite3.connect(dest)
         self.conn.backup(dst)
         dst.close()
-        self.log("SYSTÈME", "BACKUP", details=dest)
+        sha = hashlib.sha256(open(dest, "rb").read()).hexdigest()
+        with open(dest + ".sha256", "w", encoding="utf-8") as f:
+            f.write(f"{sha}  {os.path.basename(dest)}\n")
+        self.log("SYSTÈME", "BACKUP", details=os.path.basename(dest))
         return dest
 
     def close(self) -> None:

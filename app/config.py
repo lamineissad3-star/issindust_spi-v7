@@ -32,8 +32,8 @@ class Paths:
 
 
 class Config:
-    VERSION = "7.0.0"
-    CODENAME = "NEXUS"
+    VERSION = "8.0.0"
+    CODENAME = "SENTINEL"
     PATHS = Paths()
     HOST = "127.0.0.1"
     PORT = 8787
@@ -59,3 +59,9 @@ class Config:
 
     SESSION_TTL_HOURS = 12
     PBKDF2_ITERATIONS = 260_000
+
+    # --- Sécurité v8 « SENTINEL » (durcissement) ---
+    MIN_PASSWORD_LENGTH = 8
+    LOGIN_MAX_FAILURES = 5          # verrouillage après N échecs
+    LOGIN_LOCKOUT_MINUTES = 15      # durée de verrouillage du compte
+    LOGIN_WINDOW_MINUTES = 15       # fenêtre glissante de comptage des échecs

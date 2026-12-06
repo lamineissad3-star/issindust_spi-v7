@@ -207,3 +207,96 @@ class MoteurCashflow:
             out.append({"mois": m, "ca": round(ca, 2), "encaissement": round(encaissement, 2), "marge": round(marge, 2), "resultat": round(net, 2)})
             ca *= 1.02
         return out
+
+
+class MoteurBreakeven:
+    """Seuil de rentabilité (cost-volume-profit). Formules standard de gestion :
+    CA* = Charges fixes / Taux de marge sur coûts variables (TMSVC) ;
+    TMSVC = (CA - Coûts variables) / CA."""
+
+    @staticmethod
+    def seuil(charges_fixes: float, ca: float, couts_variables: float) -> dict:
+        cf, ca, cv = float(charges_fixes), float(ca), float(couts_variables)
+        if cf < 0:
+            raise ValueError("Les charges fixes ne peuvent pas être négatives.")
+        if ca <= 0:
+            raise ValueError("Le chiffre d'affaires doit être positif.")
+        if cv < 0 or cv > ca:
+            raise ValueError("Les coûts variables doivent être compris entre 0 et le CA.")
+        tmsvc = (ca - cv) / ca
+        seuil_ca = cf / tmsvc if tmsvc > 0 else float("inf")
+        marge_securite = (ca - seuil_ca) / ca * 100 if tmsvc > 0 else 0.0
+        return {
+            "charges_fixes": round(cf, 2),
+            "ca": round(ca, 2),
+            "couts_variables": round(cv, 2),
+            "tmsvc_pct": round(tmsvc * 100, 2),
+            "seuil_ca": round(seuil_ca, 2) if seuil_ca != float("inf") else None,
+            "marge_securite_pct": round(marge_securite, 2),
+            "rentable": ca >= seuil_ca if tmsvc > 0 else False,
+            "formule": "CA* = Charges fixes / TMSVC ; TMSVC = (CA - CV) / CA",
+        }
+
+
+class MoteurSensibilite:
+    """Analyse de sensibilité type Tornado : impact de chaque facteur sur le résultat net.
+    Chaque facteur est perturbé isolément (one-at-a-time), les autres restent à leur base."""
+
+    @staticmethod
+    def tornado(ca: float, taux_marge_pct: float, charges_fixes: float,
+                variations: dict | None = None) -> list[dict]:
+        """variations: {'ca': pct, 'prix': pct, 'matieres_premieres': pct, 'charges_fixes': pct}"""
+        ca, tm, cf = float(ca), float(taux_marge_pct), float(charges_fixes)
+        if ca <= 0 or cf < 0:
+            raise ValueError("CA doit être positif et charges fixes non négatives.")
+        if not (0 <= tm <= 100):
+            raise ValueError("Le taux de marge doit être entre 0 et 100 %.")
+        variations = variations or {"ca": 10, "prix": 5, "matieres_premieres": 15, "charges_fixes": 10}
+
+        def resultat(ca_v=ca, tm_v=tm, cf_v=cf):
+            return ca_v * tm_v / 100 - cf_v
+
+        base = resultat()
+        out = []
+        specs = [
+            ("Volume CA", "ca", lambda pct: resultat(ca_v=ca * (1 + pct / 100))),
+            ("Prix de vente (via marge)", "prix", lambda pct: resultat(tm_v=tm + pct)),
+            ("Matières premières (via marge)", "matieres_premieres", lambda pct: resultat(tm_v=tm - pct * 0.6)),
+            ("Charges fixes", "charges_fixes", lambda pct: resultat(cf_v=cf * (1 + pct / 100))),
+        ]
+        for label, key, fn in specs:
+            pct = float(variations.get(key, 0) or 0)
+            if pct == 0:
+                continue
+            impact_plus = fn(+pct) - base
+            impact_moins = fn(-pct) - base
+            out.append({
+                "facteur": label, "cle": key, "variation_pct": pct,
+                "impact_plus": round(impact_plus, 2), "impact_moins": round(impact_moins, 2),
+                "amplitude": round(abs(impact_plus) + abs(impact_moins), 2),
+            })
+        out.sort(key=lambda x: x["amplitude"], reverse=True)
+        return out
+
+
+class MoteurKPI:
+    """Ratios de gestion standard (formules documentées, ISO 9001:2015 §9.1 / 9001:2026 —
+    pilotage par indicateurs). Chaque KPI expose sa formule (traçabilité)."""
+
+    @staticmethod
+    def dso(creances: float, ca_annuel: float) -> float | None:
+        """Délai Moyen de Paiement client (jours) = Créances / CA × 365."""
+        if ca_annuel <= 0:
+            return None
+        return round(float(creances) / float(ca_annuel) * 365, 1)
+
+    @staticmethod
+    def bfr(creances: float, stocks: float, dettes_fournisseurs: float) -> float:
+        """Besoin en Fonds de Roulement ≈ Créances + Stocks - Dettes fournisseurs."""
+        return round(float(creances) + float(stocks) - float(dettes_fournisseurs), 2)
+
+    @staticmethod
+    def taux_recouvrement(encaisse: float, ca_facture: float) -> float | None:
+        if ca_facture <= 0:
+            return None
+        return round(float(encaisse) / float(ca_facture) * 100, 1)

@@ -1,4 +1,4 @@
-# ISSINDUST-SPI v7.0 « NEXUS »
+# ISSINDUST-SPI v8.0 « SENTINEL »
 
 Système de Pilotage Industriel web local pour ISSINDUST — transformation de verre plat, Béjaïa, Algérie.
 
@@ -9,8 +9,9 @@ Refonte architecturale inspirée de quatre référentiels open source (patterns 
 
 - **Backend** : Python 3.10+, FastAPI, SQLite (WAL, multi-thread sécurisé par verrou)
 - **Frontend** : SPA vanilla (zéro dépendance, 100 % hors-ligne), SVG natif, thème clair/sombre
-- **Sécurité** : PBKDF2-HMAC-SHA256 (260 000 itérations), sessions HttpOnly, permissions par module (4 niveaux : voir/créer/modifier/supprimer)
-- **Portée** : 24 modèles métier, 30+ endpoints, audit trail complet, journal comptable simplifié (411 / 44571 / 70x), export CSV de chaque module
+- **Sécurité v8 SENTINEL** : PBKDF2-HMAC-SHA256 (260 000 itérations), sessions HttpOnly SameSite=Strict, verrouillage anti-bruteforce (5 échecs → 15 min), changement de mot de passe initial **obligatoire** (bloquant serveur), en-têtes CSP/DENY/nosniff, **journal d'audit chaîné SHA-256** (falsification détectable), sauvegardes signées SHA-256 — voir [SECURITY.md](SECURITY.md) (modèle de menace STRIDE, mapping NIST CSF 2.0)
+- **Portée** : 24 modèles métier, 35+ endpoints, audit trail chaîné, journal comptable simplifié (411 / 44571 / 70x), export CSV de chaque module
+- **Pilotage financier v8** : tableau de bord de gestion avec KPI et formules auditable (recouvrement, DSO, BFR, taux de service, taux de NC), seuil de rentabilité, analyse de sensibilité Tornado, Monte Carlo P10/P50/P90 — voir [docs/ISO_9001_MAPPING.md](docs/ISO_9001_MAPPING.md)
 
 ## Modules
 
@@ -56,4 +57,9 @@ Le navigateur s'ouvre sur http://127.0.0.1:8787 — serveur **strictement local*
 
 ## Tests
 
-30 tests d'intégration (auth, CRUD, naming, facturation exacte, stock, moteurs, permissions) — suite dans l'historique de développement.
+36 vérifications d'intégration (sécurité, verrouillage, chaîne d'audit falsifiée, CRUD, naming, facturation exacte, stock, moteurs, sauvegarde signée) — 36/36 PASS lors de la livraison.
+
+## Historique
+
+- **v7.0 « NEXUS »** : refonte web locale complète — voir [CHANGELOG.md](CHANGELOG.md)
+- **v8.0 « SENTINEL »** : durcissement sécurité + arsenal de pilotage financier

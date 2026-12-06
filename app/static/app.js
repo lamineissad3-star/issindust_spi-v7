@@ -1,4 +1,4 @@
-/* ISSINDUST-SPI v7 NEXUS — frontend SPA zéro-dépendance (hors-ligne) */
+/* ISSINDUST-SPI v8 SENTINEL — frontend SPA zéro-dépendance (hors-ligne) */
 "use strict";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -19,6 +19,9 @@ async function api(path, opts = {}) {
   if (!res.ok) {
     let msg = res.statusText;
     try { msg = (await res.json()).detail || msg; } catch {}
+    if (res.status === 403 && msg.includes("Changement de mot de passe requis")) {
+      $("#btn-pwd").click();  // v8 : le logiciel force le changement du mot de passe initial
+    }
     throw new Error(msg);
   }
   const ct = res.headers.get("content-type") || "";
@@ -123,7 +126,7 @@ function buildNav() {
 async function boot() {
   state.me = await api("/me").then((r) => { state.me = { ...state.me, ...r.user, permissions: r.permissions, settings: r.settings }; return state.me; });
   state.models = await api("/models");
-  $("#side-version").textContent = `v${(await api("/health").catch(() => ({ version: "7.0" }))).version || ""}`;
+  $("#side-version").textContent = `v${(await api("/health").catch(() => ({ version: "8.0" }))).version || ""}`;
   $("#topbar-user").textContent = `${state.me.nom || state.me.username} · ${state.me.role}`;
   buildNav();
   showMain();
@@ -164,6 +167,7 @@ async function renderDashboard(c) {
   c.innerHTML = `
     <div class="page-head"><h2>⚡ Command Center</h2><span class="spacer"></span>
       <button class="btn btn-sm" id="dash-backup">💾 Sauvegarde DB</button>
+      <button class="btn btn-sm" id="dash-audit">🛡 Intégrité audit</button>
       <button class="btn btn-sm" id="dash-refresh">↻ Actualiser</button></div>
     <div class="kpi-grid">
       ${kpi("CA facturé", fmtDA(d.ca_facture), "hors brouillons/annulés")}
@@ -187,6 +191,10 @@ async function renderDashboard(c) {
         <tbody>${d.activite_recente.map((r) => `<tr><td>${esc(r.ts)}</td><td>${esc(r.user)}</td><td><span class="badge info">${esc(r.action)}</span></td><td>${esc(r.entity)}</td><td>${esc(r.entity_id)}</td></tr>`).join("")}</tbody>
       </table></div></div>
     </div>`;
+  $("#dash-audit").onclick = async () => {
+    try { const r = await api("/admin/audit-verify"); toast(r.message, r.integre ? "ok" : "err"); }
+    catch (e) { toast(e.message, "err"); }
+  };
   $("#dash-refresh").onclick = route;
   $("#dash-backup").onclick = async () => {
     try { const r = await api("/admin/backup", { method: "POST" }); toast("Sauvegarde : " + r.path, "ok"); }
@@ -524,18 +532,56 @@ $("#palette-input").addEventListener("keydown", (e) => {
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
 /* ================= FINANCE ================= */
+function svgTornado(facteurs, resultatBase) {
+  if (!facteurs || !facteurs.length) return "Aucun facteur";
+  const maxAmp = Math.max(...facteurs.map((f) => f.amplitude)) || 1;
+  const rows = facteurs.map((f) => {
+    const wP = Math.abs(f.impact_plus) / maxAmp * 46;
+    const wM = Math.abs(f.impact_moins) / maxAmp * 46;
+    return `<div class="gantt-row"><span class="gantt-label" title="±${f.variation_pct} % sur ${esc(f.facteur)}">${esc(f.facteur)} <span style="color:var(--i-muted)">±${f.variation_pct} %</span></span>
+      <div class="gantt-track" style="height:18px">
+        <div class="gantt-bar" style="left:50%;width:${wP}%;background:var(--i-ok)"></div>
+        <div class="gantt-bar" style="left:${50 - wM}%;width:${wM}%;background:var(--i-danger)"></div>
+      </div>
+      <span class="gantt-pct">${f.impact_plus >= 0 ? "+" : ""}${new Intl.NumberFormat("fr-DZ", { notation: "compact" }).format(f.impact_plus)} / ${f.impact_moins >= 0 ? "+" : ""}${new Intl.NumberFormat("fr-DZ", { notation: "compact" }).format(f.impact_moins)}</span></div>`;
+  }).join("");
+  return rows + `<p style="color:var(--i-muted);font-size:11px;margin-top:8px">Barre verte : facteur en hausse → effet sur le résultat · rouge : facteur en baisse · Résultat de base : <b>${fmtDA(resultatBase)}</b> · Lecture : le facteur le plus large est le plus critique (analyse de sensibilité one-at-a-time).</p>`;
+}
+
 async function renderFinance(c) {
-  const [plan, mc, cf] = await Promise.all([
+  const [plan, mc, cf, kpis, be, tn] = await Promise.all([
     api("/finance/plan"),
     api("/compute/montecarlo", { method: "POST", body: { ca_base: 4800000, marge_pct: 25, resultat_net_base: -522000, iterations: 2000 } }).catch(() => null),
     api("/compute/cashflow?ca_mensuel=400000&marge_pct=25&charges_fixes=60000").catch(() => null),
+    api("/finance/kpis").catch(() => null),
+    api("/finance/breakeven").catch(() => null),
+    api("/finance/tornado", { method: "POST", body: { ca: 4800000, taux_marge_pct: 25, charges_fixes: 720000 } }).catch(() => null),
   ]);
+  const kpiRow = (k) => {
+    const v = k.valeur === null || k.valeur === undefined ? "n/d" : (k.unite === "DA" ? fmtDA(k.valeur) : `${k.valeur} ${k.unite}`);
+    const ecart = (k.cible !== null && k.cible !== undefined && k.valeur !== null && k.valeur !== undefined && k.unite === "%")
+      ? `<span class="badge ${k.valeur >= k.cible ? "ok" : "warn"}">cible ${k.cible} %</span>` : "";
+    return `<tr><td><b>${esc(k.kpi)}</b></td><td class="num">${v}</td><td>${ecart}</td><td style="color:var(--i-muted);font-size:11px">${esc(k.formule)}</td></tr>`;
+  };
   c.innerHTML = `
-    <div class="page-head"><h2>📈 Finance — plan, Monte Carlo, cash-flow</h2></div>
+    <div class="page-head"><h2>📈 Finance — pilotage, simulations, rentabilité</h2></div>
+    <div class="dash-grid">
+      ${kpis ? `<div class="card full"><h3>🎯 Tableau de bord de gestion ${kpis.annee} — indicateurs & formules (traçabilité ISO)</h3>
+        <div class="table-wrap"><table><thead><tr><th>Indicateur</th><th>Valeur</th><th>Cible</th><th>Formule (auditable)</th></tr></thead>
+        <tbody>${kpis.kpis.map(kpiRow).join("")}</tbody></table></div></div>` : ""}
+      ${be ? `<div class="card"><h3>⚖️ Seuil de rentabilité (coût-volume-profit)</h3>
+        <div class="kpi-grid">
+          <div class="kpi"><div class="kpi-label">Seuil CA*</div><div class="kpi-value">${be.seuil_ca === null ? "n/d" : fmtDA(be.seuil_ca)}</div></div>
+          <div class="kpi ${be.rentable ? "ok" : "bad"}"><div class="kpi-label">Position</div><div class="kpi-value" style="font-size:16px">${be.rentable ? "AU-DESSUS du seuil" : "SOUS le seuil"}</div></div>
+          <div class="kpi"><div class="kpi-label">Marge de sécurité</div><div class="kpi-value">${be.marge_securite_pct} %</div></div>
+        </div>
+        <p style="color:var(--i-muted);font-size:11px;margin-top:8px">${esc(be.formule)} · TMSVC = ${be.tmsvc_pct} % · Hypothèses : CF ${fmtDA(be.charges_fixes)}, CA ${fmtDA(be.ca)}, CV ${fmtDA(be.couts_variables)} (plan financier — à affiner avec votre comptabilité réelle).</p></div>` : ""}
     <div class="dash-grid">
       <div class="card full"><h3>🏛️ Plan financier 2027-2031 (données initiales — hypothèses à valider)</h3>
         <div class="table-wrap"><table><thead><tr><th>Année</th><th>CA HT</th><th>EBITDA</th><th>Résultat net</th><th>Marge brute %</th><th>BEP mensuel</th><th>VAN cumulée</th><th>WACC %</th><th>TRI %</th></tr></thead>
         <tbody>${plan.plan.map((p) => `<tr><td><b>${p.annee}</b></td><td class="num">${fmtDA(p.ca_ht)}</td><td class="num">${fmtDA(p.ebitda)}</td><td class="num">${fmtDA(p.resultat_net)}</td><td class="num">${p.marge_brute_pct}</td><td class="num">${fmtDA(p.bep_mensuel)}</td><td class="num">${fmtDA(p.van_cumulee)}</td><td class="num">${p.wacc}</td><td class="num">${p.tri}</td></tr>`).join("")}</tbody></table></div></div>
+      <div class="card full"><h3>🌪️ Sensibilité du résultat — diagramme Tornado (facteurs classés par criticité)</h3>
+        ${svgTornado(tn && tn.facteurs, tn && tn.resultat_base)}</div>
       <div class="card"><h3>🎲 Monte Carlo — résultat net (P10 / P50 / P90)</h3>
         ${mc ? (mc.disponible ? `<div class="kpi-grid"><div class="kpi bad"><div class="kpi-label">P10 pessimiste</div><div class="kpi-value">${fmtDA(mc.p10)}</div></div>
           <div class="kpi"><div class="kpi-label">P50 médian</div><div class="kpi-value">${fmtDA(mc.p50)}</div></div>
