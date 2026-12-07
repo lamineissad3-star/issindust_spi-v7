@@ -32,8 +32,8 @@ class Paths:
 
 
 class Config:
-    VERSION = "8.0.0"
-    CODENAME = "SENTINEL"
+    VERSION = "9.0.0"
+    CODENAME = "TAKT"
     PATHS = Paths()
     HOST = "127.0.0.1"
     PORT = 8787
@@ -52,7 +52,7 @@ class Config:
 
     MODULES = [
         "dashboard", "ventes", "achats", "stocks", "production",
-        "equipements", "finance", "gouvernance", "qms", "admin",
+        "equipements", "finance", "gouvernance", "qms", "i5", "admin",
     ]
 
     ROLES = ["ADMIN", "DIRECTION", "ACHATS", "COMMERCIAL", "MAGASINIER", "PRODUCTION"]

@@ -200,6 +200,7 @@ MODELS: dict[str, dict] = {
             "type_controle": FIELD("Type", "combo", ["CQ_ENTREE", "CQ_A1", "CQ_A2", "CQ_FINAL", "AUDIT_INTERNE", "RECLAMATION_CLIENT"]),
             "atelier": FIELD("Atelier"),
             "resultat": FIELD("Résultat", "combo", ["OK", "NON_CONFORME", "DEROGATION"], default="OK"),
+            "statut": FIELD("Statut NC", "combo", ["OUVERT", "EN_ANALYSE", "CORRIGE", "CLOS"], default="OUVERT"),
             "defaut": FIELD("Défaut constaté"),
             "action_corrective": FIELD("Action corrective (CAPA)", "textarea"),
             "delai_correction": FIELD("Délai correction", "date"),
@@ -432,15 +433,90 @@ MODELS: dict[str, dict] = {
             "observations": FIELD("Observations", "textarea"),
         },
     },
+    # ---------- v9.0 « TAKT » : MES lean, andon, Industrie 5.0 ----------
+    "oee_logs": {
+        "module": "production", "naming": "OEE", "label": "Relevés OEE / TRS", "icon": "📊",
+        "title_field": "id",
+        "fields": {
+            "atelier": FIELD("Atelier", "combo", ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"], required=True),
+            "date_releve": FIELD("Date", "date", required=True),
+            "temps_ouvert_min": FIELD("Temps ouvert min", "number", step=1, default=480, required=True),
+            "temps_arret_min": FIELD("Arrêts min", "number", step=1, default=0),
+            "arret_motif": FIELD("Motif d'arrêt", "combo", ["PANNE", "SMED_CHANGEMENT_SERIE", "MANQUE_MP", "MANQUE_OPERATEUR", "ATTENTE_CQ", "AUTRE"], default="PANNE"),
+            "takt_theorique_min": FIELD("Takt théorique min/pièce", "number", step=0.1, default=1),
+            "pieces_bonnes": FIELD("Pièces bonnes", "number", step=1, default=0, required=True),
+            "pieces_rebut": FIELD("Pièces rebut", "number", step=1, default=0),
+            "dispo_pct": FIELD("Disponibilité %", "number", step=0.1, default=0),
+            "perf_pct": FIELD("Performance %", "number", step=0.1, default=0),
+            "qual_pct": FIELD("Qualité %", "number", step=0.1, default=0),
+            "oee_pct": FIELD("OEE %", "number", step=0.1, default=0),
+            "observations": FIELD("Observations", "textarea"),
+        },
+    },
+    "andon_signals": {
+        "module": "production", "naming": "AND", "label": "Signaux Andon", "icon": "🚨",
+        "title_field": "motif",
+        "fields": {
+            "atelier": FIELD("Atelier", "combo", ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"], required=True),
+            "niveau": FIELD("Niveau", "combo", ["VERT", "JAUNE", "ORANGE", "ROUGE"], default="JAUNE", required=True),
+            "motif": FIELD("Motif", "text", required=True),
+            "poste": FIELD("Poste"),
+            "signal_par": FIELD("Signalé par"),
+            "statut": FIELD("Statut", "combo", ["OUVERT", "TRAITE", "RESOLU"], default="OUVERT"),
+            "date_signal": FIELD("Signalé le", "date", required=True),
+            "date_resolution": FIELD("Résolu le", "date"),
+            "contre_mesure": FIELD("Contre-mesure immédiate", "textarea"),
+        },
+    },
+    "countermeasures": {
+        "module": "qms", "naming": "CM", "label": "Contre-mesures permanentes", "icon": "🛠️",
+        "title_field": "probleme",
+        "fields": {
+            "origine": FIELD("Origine", "combo", ["ANDON", "CQ", "AUDIT", "RECLAMATION", "L99"], default="CQ", required=True),
+            "ref_origine": FIELD("Réf. origine"),
+            "probleme": FIELD("Problème", "text", required=True),
+            "cause_racine": FIELD("Cause racine (5 pourquoi)", "textarea"),
+            "contre_mesure": FIELD("Contre-mesure permanente", "textarea", required=True),
+            "type": FIELD("Type", "combo", ["POKA_YOKE", "STANDARD", "FORMATION", "MATERIEL", "AUTRE"], default="STANDARD"),
+            "statut": FIELD("Statut", "combo", ["OUVERTE", "VALIDEE", "GENERALISEE", "CLOTUREE"], default="OUVERTE"),
+            "responsable": FIELD("Responsable"),
+            "date": FIELD("Date", "date"),
+        },
+    },
+    "skills_matrix": {
+        "module": "i5", "naming": "SKL", "label": "Matrice de compétences", "icon": "🧑‍🏭",
+        "title_field": "operateur",
+        "fields": {
+            "operateur": FIELD("Opérateur", "text", required=True),
+            "atelier": FIELD("Atelier", "combo", ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"]),
+            "competence": FIELD("Compétence", "combo", ["DECOUPE", "FAÇONNAGE", "FEUILLETAGE", "TREMPE", "DOUBLAGE_IGU", "SABLAGE", "LAQUAGE", "CONTROLE_QUALITE", "MAGASIN", "MAINTENANCE"], required=True),
+            "niveau": FIELD("Niveau", "combo", ["0_AUCUN", "1_INITIATION", "2_AUTONOME", "3_REFERENT", "4_FORMATEUR"], default="1_INITIATION", required=True),
+            "date_eval": FIELD("Évalué le", "date"),
+            "besoin_formation": FIELD("Besoin formation", "bool", default=False),
+            "observations": FIELD("Observations", "textarea"),
+        },
+    },
+    "energy_readings": {
+        "module": "i5", "naming": "NRG", "label": "Énergie & carbone", "icon": "🌱",
+        "title_field": "id",
+        "fields": {
+            "atelier": FIELD("Atelier", "combo", ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"], required=True),
+            "date_releve": FIELD("Date", "date", required=True),
+            "kwh": FIELD("kWh consommés", "number", step=1, default=0, required=True),
+            "m2_produits": FIELD("m² produits", "number", step=0.01, default=0),
+            "gaz_m3": FIELD("Gaz m³", "number", step=1, default=0),
+            "observations": FIELD("Observations", "textarea"),
+        },
+    },
 }
 
 MODULE_LABELS = {
     "dashboard": "Command Center", "ventes": "Ventes", "achats": "Achats", "stocks": "Stocks",
     "production": "Production verre", "equipements": "Équipements", "finance": "Finance",
-    "gouvernance": "Gouvernance", "qms": "Qualité ISO 9001", "admin": "Administration",
+    "gouvernance": "Gouvernance", "qms": "Qualité ISO 9001", "i5": "Industrie 5.0", "admin": "Administration",
 }
 
 MODULE_ICONS = {
     "dashboard": "⚡", "ventes": "🧾", "achats": "🤝", "stocks": "📦", "production": "🏭",
-    "equipements": "⚙️", "finance": "📈", "gouvernance": "🧭", "qms": "🏅", "admin": "🔐",
+    "equipements": "⚙️", "finance": "📈", "gouvernance": "🧭", "qms": "🏅", "i5": "🌱", "admin": "🔐",
 }

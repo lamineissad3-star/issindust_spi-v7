@@ -2,6 +2,30 @@
 
 Format : Keep a Changelog (conventions usuelles). Versionnement sémantique.
 
+## [9.0.0] — TAKT (MES lean + Industrie 5.0)
+
+### MES Lean Manufacturing (patterns : industry4.0-mes, carbon, Andon)
+- **Ajout** : relevés `oee_logs` avec **calcul automatique OEE/TRS** (Dispo × Perf × Qual) à l'enregistrement — aucune saisie manuelle du résultat.
+- **Ajout** : **Board Andon** — signaux VERT/JAUNE/ORANGE/ROUGE par atelier, résolution horodatée, délai moyen de résolution, alerte rouge dans le Command Center.
+- **Ajout** : `countermeasures` (5 pourquoi, types POKA_YOKE/STANDARD/FORMATION/MATERIEL) — **règle serveur bloquante : une NC NON_CONFORME ne peut pas être close sans contre-mesure enregistrée** (pattern « pas de terminé sans preuve »).
+- **Ajout** : cycle de vie NC (OUVERT/EN_ANALYSE/CORRIGE/CLOS) + migration automatique des bases v8.
+- **Ajout** : Pareto des arrêts par motif (PANNE, SMED_CHANGEMENT_SERIE, MANQUE_MP…) et tendance OEE journalière.
+- **Ajout** : moteur `MoteurTakt` (takt = temps disponible / demande).
+- **Ajout** : valeurs par défaut du registre appliquées côté serveur à la création (élimine les statuts NULL via API).
+
+### Industrie 5.0 (human-centric, résilient, durable)
+- **Ajout** : `skills_matrix` — évaluation opérateurs 0–4 par compétence verre (découpe, façonnage, feuilletage, trempe, IGU…), taux de polyvalence, besoins formation.
+- **Ajout** : `energy_readings` + moteur `MoteurCarbone` — CO₂ par atelier, intensité kgCO₂e/m², **facteur réseau paramétrable** (défaut 0,5 = ordre de grandeur à faire valider, Base Carbone ADEME).
+- **Ajout** : `/api/mes/assets` — santé des équipements : MTBF, MTTR, score, recommandation (pattern IBM/AssetOpsBench).
+- **Ajout** (frontend) : 4 nouvelles vues (Andon, OEE/TRS avec jauge et ligne de cible 85 %, Carbone & énergie, Compétences) + 2 KPI Command Center (OEE moyen 30 j, Andon rouge).
+
+### Corrections
+- `/mes/assets` : lecture `designation`/`etat` (champs réels du registre équipements).
+- Board Andon et compteurs : tolérants aux statuts NULL hérités (COALESCE).
+
+### Tests
+- **39 vérifications** PASS (régression v8 sécurité/finance + OEE math exact, garde NC→contre-mesure, MTBF/MTTR, carbone, compétences, takt, falsification audit).
+
 ## [8.0.0] — SENTINEL
 
 ### Sécurité (patterns étudiés : strix, shannon, Anthropic-Cybersecurity-Skills, the-book-of-secret-knowledge, Awesome-Hacking)

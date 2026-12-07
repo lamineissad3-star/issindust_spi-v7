@@ -1,4 +1,4 @@
-/* ISSINDUST-SPI v8 SENTINEL — frontend SPA zéro-dépendance (hors-ligne) */
+/* ISSINDUST-SPI v9 TAKT — frontend SPA zéro-dépendance (hors-ligne) */
 "use strict";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -118,6 +118,14 @@ function buildNav() {
     if (mod === "finance") {
       g.innerHTML += `<button class="nav-item" data-route="m/finance_view"><span class="nav-ico">📊</span>Plan & simulations</button>`;
     }
+    if (mod === "production") {
+      g.innerHTML += `<button class="nav-item" data-route="m/mes_andon_view"><span class="nav-ico">🚨</span>Board Andon</button>`;
+      g.innerHTML += `<button class="nav-item" data-route="m/mes_oee_view"><span class="nav-ico">📈</span>OEE / TRS</button>`;
+    }
+    if (mod === "i5") {
+      g.innerHTML += `<button class="nav-item" data-route="m/i5_carbon_view"><span class="nav-ico">🌱</span>Carbone & énergie</button>`;
+      g.innerHTML += `<button class="nav-item" data-route="m/i5_skills_view"><span class="nav-ico">🧑‍🏭</span>Compétences (I5.0)</button>`;
+    }
     nav.appendChild(g);
   }
   $$(".nav-item", nav).forEach((b) => (b.onclick = () => { location.hash = "#/" + b.dataset.route; }));
@@ -126,7 +134,7 @@ function buildNav() {
 async function boot() {
   state.me = await api("/me").then((r) => { state.me = { ...state.me, ...r.user, permissions: r.permissions, settings: r.settings }; return state.me; });
   state.models = await api("/models");
-  $("#side-version").textContent = `v${(await api("/health").catch(() => ({ version: "8.0" }))).version || ""}`;
+  $("#side-version").textContent = `v${(await api("/health").catch(() => ({ version: "9.0" }))).version || ""}`;
   $("#topbar-user").textContent = `${state.me.nom || state.me.username} · ${state.me.role}`;
   buildNav();
   showMain();
@@ -144,6 +152,10 @@ async function route() {
   try {
     if (!h || h === "dashboard") await renderDashboard(c);
     else if (h === "m/finance_view") await renderFinance(c);
+    else if (h === "m/mes_andon_view") await renderAndon(c);
+    else if (h === "m/mes_oee_view") await renderOEE(c);
+    else if (h === "m/i5_carbon_view") await renderCarbon(c);
+    else if (h === "m/i5_skills_view") await renderSkills(c);
     else if (h.startsWith("m/")) await renderModel(c, h.slice(2));
     else c.innerHTML = `<div class="card">Vue inconnue</div>`;
   } catch (e) { c.innerHTML = `<div class="card"><p class="error">${esc(e.message)}</p></div>`; }
@@ -178,6 +190,8 @@ async function renderDashboard(c) {
       ${kpi("Risques critiques", d.risques_critiques, "score P×I ≥ 15", d.risques_critiques ? "bad" : "ok")}
       ${kpi("OF en cours", d.of_ouverts, "ordres de fabrication ouverts")}
       ${kpi("Non-conformités", d.non_conformites, "CQ enregistrés NC", d.non_conformites ? "warn" : "ok")}
+      ${kpi("OEE moyen 30 j", d.oee_moyen_30j === null ? "n/d" : d.oee_moyen_30j + " %", "Dispo × Perf × Qual", d.oee_moyen_30j !== null && d.oee_moyen_30j < 65 ? "bad" : "ok")}
+      ${kpi("Andon rouge", d.andon_rouges, "signaux actifs", d.andon_rouges ? "bad" : "ok")}
     </div>
     <div class="dash-grid">
       <div class="card full"><h3>🚩 Jalons projet (avancement réel vs plan)</h3>
@@ -489,6 +503,109 @@ function lineRow(l) {
     <td class="line-total num">0</td>
     <td><button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('tr').remove()">✕</button></td>
   </tr>`;
+}
+
+/* ================= MES lean — Andon / OEE ================= */
+const ANDON_COLORS = { ROUGE: "var(--i-danger)", ORANGE: "#f59e0b", JAUNE: "#eab308", VERT: "var(--i-ok)" };
+
+async function renderAndon(c) {
+  const d = await api("/mes/andon");
+  const card = (s) => `
+    <div class="card" style="border-left:4px solid ${ANDON_COLORS[s.niveau] || "var(--i-border)"}">
+      <h3 style="margin:0">${esc(s.atelier)} · <span style="color:${ANDON_COLORS[s.niveau]}">${esc(s.niveau)}</span></h3>
+      <p style="margin:6px 0"><b>${esc(s.motif)}</b>${s.poste ? " · " + esc(s.poste) : ""}</p>
+      <p style="color:var(--i-muted);font-size:11px;margin:0 0 6px">Signalé le ${esc(s.date_signal)} par ${esc(s.signal_par || "?")} · statut ${esc(s.statut)}</p>
+      ${s.statut !== "RESOLU" ? `<button class="btn btn-sm btn-primary" onclick="resolveAndon('${esc(s.id)}')">✔ Marquer résolu</button>` : ""}
+    </div>`;
+  c.innerHTML = `
+    <div class="page-head"><h2>🚨 Board Andon — signaux d'atelier en temps réel</h2><span class="spacer"></span>
+      <span class="badge" style="background:${ANDON_COLORS.ROUGE};color:#fff">${d.comptes.ROUGE} rouge</span>
+      <span class="badge" style="background:${ANDON_COLORS.ORANGE};color:#fff">${d.comptes.ORANGE} orange</span>
+      <span class="badge" style="background:${ANDON_COLORS.JAUNE};color:#fff">${d.comptes.JAUNE} jaune</span></div>
+    <div class="kpi-grid">
+      <div class="kpi ${d.comptes.ROUGE ? "bad" : "ok"}"><div class="kpi-label">Signaux rouges actifs</div><div class="kpi-value">${d.comptes.ROUGE}</div><div class="kpi-hint">arrêt ligne — action immédiate</div></div>
+      <div class="kpi ${d.comptes.ORANGE ? "warn" : ""}"><div class="kpi-label">Oranges actifs</div><div class="kpi-value">${d.comptes.ORANGE}</div><div class="kpi-hint">dégradation — surveillance</div></div>
+      <div class="kpi"><div class="kpi-label">Délai moyen de résolution</div><div class="kpi-value">${d.delai_resolution_moyen_j === null ? "n/d" : d.delai_resolution_moyen_j + " j"}</div><div class="kpi-hint">statut RESOLU</div></div>
+    </div>
+    <div class="dash-grid">
+      ${Object.keys(d.par_atelier).length ? Object.entries(d.par_atelier).map(([a, list]) =>
+        `<div class="card full"><h3>🏭 ${esc(a)}</h3><div class="kpi-grid">${list.map(card).join("")}</div></div>`).join("")
+        : `<div class="card full"><p style="color:var(--i-ok)">✔ Aucun signal actif — tous les ateliers sont au vert.</p></div>`}
+    </div>
+    <p style="color:var(--i-muted);font-size:11px">Règle lean (pattern Andon) : tout signal ROUGE résolu doit être couvert par une contre-mesure permanente (module Qualité → Contre-mesures) — « stop fixing the same mistake twice ».</p>`;
+}
+
+window.resolveAndon = async (id) => {
+  try { await api(`/andon_signals/${id}`, { method: "PATCH", body: { statut: "RESOLU" } }); toast("Signal résolu", "ok"); route(); }
+  catch (e) { toast(e.message, "err"); }
+};
+
+async function renderOEE(c) {
+  const d = await api("/mes/oee?jours=30");
+  const gauge = (a) => {
+    const oee = a.oee || 0, w = Math.min(100, oee);
+    const color = oee >= 85 ? "var(--i-ok)" : (oee >= 65 ? "#eab308" : (oee >= 45 ? "#f59e0b" : "var(--i-danger)"));
+    return `<div class="gantt-row"><span class="gantt-label">${esc(a.atelier)} <span style="color:var(--i-muted)">${a.n_releves} relevé(s)</span></span>
+      <div class="gantt-track" style="height:18px;position:relative">
+        <div class="gantt-bar" style="width:${w}%;background:${color}"></div>
+        <div style="position:absolute;left:85%;top:0;bottom:0;width:2px;background:var(--i-text)"></div>
+      </div>
+      <span class="gantt-pct">${oee === null ? "n/d" : oee.toFixed(1) + " %"}</span></div>`;
+  };
+  c.innerHTML = `
+    <div class="page-head"><h2>📈 OEE / TRS — 30 derniers jours</h2></div>
+    <div class="kpi-grid">
+      <div class="kpi ${d.oee_moyen >= 65 ? "ok" : (d.oee_moyen !== null ? "warn" : "")}"><div class="kpi-label">OEE moyen tous ateliers</div>
+        <div class="kpi-value">${d.oee_moyen === null ? "n/d" : d.oee_moyen + " %"}</div><div class="kpi-hint">calcul automatique Dispo × Perf × Qual</div></div>
+      <div class="kpi"><div class="kpi-label">Cible « world-class »</div><div class="kpi-value">85 %</div><div class="kpi-hint">convention industrielle usuelle</div></div>
+    </div>
+    <div class="dash-grid">
+      <div class="card full"><h3>🏭 OEE par atelier (barre verticale blanche = cible 85 %)</h3>
+        ${d.par_atelier.length ? d.par_atelier.map(gauge).join("") : `<p style="color:var(--i-muted)">Aucun relevé — Production verre → Relevés OEE/TRS (le calcul est automatique à l'enregistrement).</p>`}</div>
+      <div class="card"><h3>⏸ Pertes par motif d'arrêt (Pareto des arrêts)</h3>
+        ${d.pertes_par_motif.length ? d.pertes_par_motif.map((m) => `<div class="gantt-row"><span class="gantt-label">${esc(m.arret_motif)}</span><div class="gantt-track"><div class="gantt-bar" style="width:${Math.min(100, m.total_min / 6)}%;background:var(--i-warn)"></div></div><span class="gantt-pct">${m.total_min} min</span></div>`).join("") : `<p style="color:var(--i-muted)">Aucun arrêt enregistré.</p>`}</div>
+      <div class="card"><h3>📉 Tendance OEE journalière</h3>
+        ${d.tendance.length ? svgBars(d.tendance.map((t) => ({ label: t.date_releve, a: t.oee || 0, b: 0, unit: "%" }))) : "Aucune donnée"}</div>
+    </div>`;
+}
+
+/* ================= Industrie 5.0 — carbone / compétences ================= */
+async function renderCarbon(c) {
+  const d = await api("/i5/carbon?jours=90");
+  c.innerHTML = `
+    <div class="page-head"><h2>🌱 Carbone & énergie — 90 jours (Industrie 5.0 : durabilité)</h2></div>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-label">CO₂ total période</div><div class="kpi-value">${new Intl.NumberFormat("fr-DZ").format(d.co2_total_kg)} kg</div><div class="kpi-hint">kWh × facteur + gaz × 2 kg/m³</div></div>
+      <div class="kpi"><div class="kpi-label">Intensité globale</div><div class="kpi-value">${d.intensite_globale_kg_m2 === null ? "n/d" : d.intensite_globale_kg_m2 + " kg/m²"}</div><div class="kpi-hint">CO₂ / m² produits</div></div>
+      <div class="kpi warn"><div class="kpi-label">Facteur réseau utilisé</div><div class="kpi-value" style="font-size:16px">${d.facteur_co2_kg_kwh} kgCO₂e/kWh</div><div class="kpi-hint">modifiable : Administration → Paramètres (clé facteur_co2_kg_kwh)</div></div>
+    </div>
+    <div class="dash-grid"><div class="card full"><h3>🏭 Par atelier</h3>
+      ${d.ateliers.length ? `<div class="table-wrap"><table><thead><tr><th>Atelier</th><th>kWh</th><th>m² produits</th><th>CO₂ élec.</th><th>CO₂ gaz</th><th>CO₂ total</th><th>kg CO₂/m²</th></tr></thead>
+      <tbody>${d.ateliers.map((a) => `<tr><td><b>${esc(a.atelier)}</b></td><td class="num">${a.kwh}</td><td class="num">${a.m2}</td><td class="num">${a.co2_electricite_kg}</td><td class="num">${a.co2_gaz_kg}</td><td class="num">${a.co2_total_kg}</td><td class="num">${a.co2_par_m2_kg ?? "n/d"}</td></tr>`).join("")}</tbody></table></div>`
+      : `<p style="color:var(--i-muted)">Aucun relevé — Industrie 5.0 → Énergie & carbone (saisir kWh et m² produits).</p>`}</div></div>
+    <p style="color:var(--i-muted);font-size:11px">⚠ ${esc(d.note)}</p>`;
+}
+
+async function renderSkills(c) {
+  const d = await api("/i5/skills");
+  const NV = { "0_AUCUN": 0, "1_INITIATION": 1, "2_AUTONOME": 2, "3_REFERENT": 3, "4_FORMATEUR": 4 };
+  const heat = (n) => ["#3f3f46", "#7f1d1d", "#b45309", "#15803d", "#0e7490"][n] || "#3f3f46";
+  c.innerHTML = `
+    <div class="page-head"><h2>🧑‍🏭 Matrice de compétences (Industrie 5.0 : human-centric)</h2></div>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-label">Opérateurs évalués</div><div class="kpi-value">${d.nb_operateurs}</div></div>
+      <div class="kpi ${d.taux_polyvalence_pct >= 50 ? "ok" : "warn"}"><div class="kpi-label">Polyvalents (≥ 3 compétences autonome+)</div>
+        <div class="kpi-value">${d.taux_polyvalence_pct === null ? "n/d" : d.taux_polyvalence_pct + " %"}</div><div class="kpi-hint">résilience de l'organisation (I5.0)</div></div>
+      <div class="kpi ${d.besoins_formation.length ? "warn" : "ok"}"><div class="kpi-label">Besoins formation</div><div class="kpi-value">${d.besoins_formation.length}</div></div>
+    </div>
+    <div class="dash-grid"><div class="card full"><h3>📋 Matrice (couleur = niveau : 0 aucun → 4 formateur)</h3>
+      ${d.matrice.length ? `<div class="table-wrap"><table><thead><tr><th>Opérateur</th><th>Atelier</th><th>Compétence</th><th>Niveau</th><th>Formation ?</th></tr></thead>
+      <tbody>${d.matrice.map((r) => {
+        const n = NV[r.niveau] ?? 0;
+        return `<tr><td><b>${esc(r.operateur)}</b></td><td>${esc(r.atelier || "")}</td><td>${esc(r.competence)}</td>
+        <td><span class="badge" style="background:${heat(n)};color:#fff">${esc(r.niveau)}</span></td><td>${r.besoin_formation ? "⚠ oui" : ""}</td></tr>`;
+      }).join("")}</tbody></table></div>`
+      : `<p style="color:var(--i-muted)">Matrice vide — Industrie 5.0 → Matrice de compétences (évaluer chaque opérateur 0–4 par compétence).</p>`}</div></div>`;
 }
 
 /* ================= PALETTE Ctrl+K (inspiration Twenty) ================= */

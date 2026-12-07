@@ -12,9 +12,10 @@ from fastapi import APIRouter, HTTPException, Request, Response
 
 from .config import Config
 from .db import DB
-from .engines import (MoteurABC, MoteurBATNA, MoteurBreakeven, MoteurCashflow,
-                      MoteurEquipement, MoteurFinancier, MoteurKPI, MoteurPortfolio,
-                      MoteurSensibilite, MoteurVerre, run_monte_carlo)
+from .engines import (MoteurABC, MoteurAsset, MoteurBATNA, MoteurBreakeven, MoteurCarbone,
+                      MoteurCashflow, MoteurEquipement, MoteurFinancier, MoteurKPI,
+                      MoteurOEE, MoteurPortfolio, MoteurSensibilite, MoteurTakt, MoteurVerre,
+                      run_monte_carlo)
 from .models import MODELS
 from .security import Security, guard
 
@@ -252,6 +253,8 @@ def dashboard(request: Request):
     impayes = db.scalar("SELECT COUNT(*) FROM factures WHERE statut IN ('ÉMISE','PARTIELLEMENT_PAYÉE','EN_RETARD')") or 0
     of_ouverts = db.scalar("SELECT COUNT(*) FROM ordres_fabrication WHERE statut IN ('BROUILLON','LANCÉ','EN_COURS')") or 0
     nc_ouvertes = db.scalar("SELECT COUNT(*) FROM quality_controls WHERE resultat='NON_CONFORME'") or 0
+    andon_rouges = db.scalar("SELECT COUNT(*) FROM andon_signals WHERE niveau='ROUGE' AND COALESCE(statut,'OUVERT') != 'RESOLU'") or 0
+    oee_moyen = db.scalar("SELECT AVG(oee_pct) FROM oee_logs WHERE date_releve >= date('now','-30 days')")
     capa = db.rows("SELECT atelier, cap_nominale, hara_hachi_bu, unite FROM capacites_ateliers ORDER BY atelier")
     projets = db.rows("SELECT titre, date_debut, date_fin, progress_pct, statut FROM project_milestones ORDER BY date_debut")
     recent = db.rows("SELECT ts, user, action, entity, entity_id FROM logs ORDER BY id DESC LIMIT 12")
@@ -259,6 +262,8 @@ def dashboard(request: Request):
     return {"ca_facture": ca, "encaisse": enc, "creances": round(ca - enc, 2), "dettes_fournisseurs": dettes,
             "stocks_critiques": stocks_crit, "risques_critiques": risques_crit, "factures_impayees": impayes,
             "of_ouverts": of_ouverts, "non_conformites": nc_ouvertes, "capacites": capa,
+            "andon_rouges": andon_rouges,
+            "oee_moyen_30j": round(oee_moyen, 1) if oee_moyen is not None else None,
             "jalons": projets, "activite_recente": recent, "activite_7j": j}
 
 
@@ -326,6 +331,120 @@ def compute_cashflow(request: Request, ca_mensuel: float = 400000, marge_pct: fl
     db: DB = request.app.state.db
     require(db, request, "finance")
     return MoteurCashflow.previsionnel_12_mois(ca_mensuel, marge_pct, charges_fixes)
+
+
+# ---------- MES lean / Industrie 5.0 (v9 TAKT) ----------
+
+@router.get("/mes/andon")
+def mes_andon(request: Request):
+    """Board Andon : signaux actifs par atelier (pattern lean — le fil rouge de la ligne)."""
+    db: DB = request.app.state.db
+    require(db, request, "production")
+    actifs = db.rows("SELECT * FROM andon_signals WHERE COALESCE(statut,'OUVERT') != 'RESOLU' ORDER BY date_signal DESC, id DESC")
+    resolus = db.rows("SELECT COUNT(*) n, AVG(julianday(date_resolution) - julianday(date_signal)) delai_moyen_j FROM andon_signals WHERE statut='RESOLU' AND date_resolution IS NOT NULL")
+    par_atelier = {}
+    for s in actifs:
+        par_atelier.setdefault(s["atelier"], []).append(s)
+    comptes = {"ROUGE": 0, "ORANGE": 0, "JAUNE": 0, "VERT": 0}
+    for s in actifs:
+        comptes[s["niveau"]] = comptes.get(s["niveau"], 0) + 1
+    return {"actifs": actifs, "par_atelier": par_atelier, "comptes": comptes,
+            "delai_resolution_moyen_j": round(resolus[0]["delai_moyen_j"], 1) if resolus and resolus[0]["delai_moyen_j"] else None}
+
+
+@router.get("/mes/oee")
+def mes_oee(request: Request, jours: int = 30):
+    """OEE/TRS par atelier + tendance globale (définition standard Dispo × Perf × Qual)."""
+    db: DB = request.app.state.db
+    require(db, request, "production")
+    par_atelier = db.rows(
+        "SELECT atelier, COUNT(*) n_releves, AVG(dispo_pct) dispo, AVG(perf_pct) perf, AVG(qual_pct) qual, AVG(oee_pct) oee "
+        "FROM oee_logs WHERE date_releve >= date('now', ?) GROUP BY atelier ORDER BY atelier", (f"-{int(jours)} days",))
+    tendance = db.rows(
+        "SELECT date_releve, AVG(oee_pct) oee FROM oee_logs WHERE date_releve >= date('now', ?) "
+        "GROUP BY date_releve ORDER BY date_releve", (f"-{int(jours)} days",))
+    motifs = db.rows(
+        "SELECT arret_motif, SUM(temps_arret_min) total_min FROM oee_logs WHERE date_releve >= date('now', ?) "
+        "AND temps_arret_min > 0 GROUP BY arret_motif ORDER BY total_min DESC", (f"-{int(jours)} days",))
+    oee_moyen = round(sum((a["oee"] or 0) for a in par_atelier) / len(par_atelier), 1) if par_atelier else None
+    return {"jours": jours, "par_atelier": par_atelier, "tendance": tendance,
+            "pertes_par_motif": motifs, "oee_moyen": oee_moyen,
+            "cible_world_class": 85.0}
+
+
+@router.get("/mes/assets")
+def mes_assets(request: Request):
+    """Santé des équipements : MTBF, MTTR, score (pattern AssetOpsBench — preuve → action)."""
+    db: DB = request.app.state.db
+    require(db, request, "equipements")
+    equipements = db.rows("SELECT id, designation AS nom, etat AS statut FROM equipements")
+    out = []
+    for e in equipements:
+        mnts = db.rows("SELECT type_operation, duree_arret_heures, date_operation FROM maintenances_equipements WHERE equipement_id=? ORDER BY date_operation", (e["id"],))
+        correctives = [m for m in mnts if m["type_operation"] == "CORRECTIVE"]
+        nb = len(correctives)
+        mttr = round(sum(float(m["duree_arret_heures"] or 0) for m in correctives) / nb, 1) if nb else 0.0
+        mtbf = 0.0
+        if nb >= 2:
+            span = (datetime.fromisoformat(correctives[-1]["date_operation"]) - datetime.fromisoformat(correctives[0]["date_operation"])).days
+            mtbf = round(max(span, 0) / (nb - 1), 1)
+        sante = MoteurAsset.sante(nb, mtbf, mttr)
+        out.append({"equipement_id": e["id"], "nom": e["nom"], "nb_pannes": nb, "mtbf_jours": mtbf or None,
+                    "mttr_heures": mttr or None, **sante})
+    out.sort(key=lambda x: x["score_sante"])
+    return {"equipements": out, "urgents": [e for e in out if e["statut"] == "URGENT"]}
+
+
+@router.get("/i5/carbon")
+def i5_carbon(request: Request, jours: int = 90):
+    """Énergie & carbone par atelier (Industrie 5.0 — durabilité). Facteur CO2 paramétrable
+    dans Administration → Paramètres (clé facteur_co2_kg_kwh)."""
+    db: DB = request.app.state.db
+    require(db, request, "i5")
+    facteur = float(db.scalar("SELECT value FROM settings WHERE key='facteur_co2_kg_kwh'") or 0.5)
+    rows = db.rows(
+        "SELECT atelier, SUM(kwh) kwh, SUM(m2_produits) m2, SUM(gaz_m3) gaz FROM energy_readings "
+        "WHERE date_releve >= date('now', ?) GROUP BY atelier ORDER BY atelier", (f"-{int(jours)} days",))
+    out = []
+    for r in rows:
+        co2 = MoteurCarbone.emissions(r["kwh"] or 0, facteur, r["gaz"] or 0)
+        intensite = round(co2["co2_total_kg"] / r["m2"], 3) if r["m2"] else None
+        out.append({"atelier": r["atelier"], "kwh": round(r["kwh"] or 0, 1), "m2": round(r["m2"] or 0, 2),
+                    **co2, "co2_par_m2_kg": intensite})
+    total_co2 = sum(o["co2_total_kg"] for o in out)
+    total_m2 = sum(o["m2"] for o in out)
+    return {"jours": jours, "facteur_co2_kg_kwh": facteur, "ateliers": out,
+            "co2_total_kg": round(total_co2, 1),
+            "intensite_globale_kg_m2": round(total_co2 / total_m2, 3) if total_m2 else None,
+            "note": "Facteur CO2 = ordre de grandeur par défaut (0,5 kgCO2e/kWh) — à faire valider par le régisseur (Base Carbone ADEME)."}
+
+
+@router.get("/i5/skills")
+def i5_skills(request: Request):
+    """Matrice de compétences (Industrie 5.0 — human-centric) : polyvalence et couverture."""
+    db: DB = request.app.state.db
+    require(db, request, "i5")
+    rows = db.rows("SELECT * FROM skills_matrix ORDER BY atelier, operateur, competence")
+    operateurs = sorted({r["operateur"] for r in rows})
+    polyvalents = sum(1 for o in operateurs if sum(1 for r in rows if r["operateur"] == o and r["niveau"] in ("2_AUTONOME", "3_REFERENT", "4_FORMATEUR")) >= 3)
+    besoins = [r for r in rows if r["besoin_formation"]]
+    par_niveau = {}
+    for r in rows:
+        par_niveau[r["niveau"]] = par_niveau.get(r["niveau"], 0) + 1
+    return {"matrice": rows, "nb_operateurs": len(operateurs),
+            "polyvalents_ge3_competences": polyvalents,
+            "taux_polyvalence_pct": round(polyvalents / len(operateurs) * 100, 1) if operateurs else None,
+            "besoins_formation": besoins, "repartition_niveaux": par_niveau}
+
+
+@router.post("/mes/takt")
+def mes_takt(payload: dict, request: Request):
+    db: DB = request.app.state.db
+    require(db, request, "production")
+    try:
+        return MoteurTakt.takt(payload.get("temps_ouvert_min", 0), payload.get("demande_pieces", 0))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 # ---------- exports ----------
@@ -483,6 +602,20 @@ def get_item(model: str, item_id: str, request: Request):
     return item
 
 
+def _nc_close_garde(db: DB, model: str, item_id: str, data: dict) -> None:
+    """Pattern Andon (PrimeFoldTools) : « pas de terminé sans preuve » — une non-conformité
+    ne peut pas être close sans contre-mesure permanente enregistrée."""
+    if model != "quality_controls" or data.get("statut") != "CLOS":
+        return
+    rows = db.rows("SELECT resultat FROM quality_controls WHERE id=?", (item_id,))
+    resultat = rows[0]["resultat"] if rows else data.get("resultat")
+    if resultat != "NON_CONFORME":
+        return
+    cm = db.scalar("SELECT COUNT(*) FROM countermeasures WHERE ref_origine=?", (str(item_id),))
+    if not cm:
+        raise HTTPException(400, "Clôture refusée : enregistrer d'abord une contre-mesure permanente (module Qualité → Contre-mesures, réf. origine = " + str(item_id) + ")")
+
+
 def _after_write(db: DB, model: str, item_id: str, data: dict, user: dict) -> None:
     if model == "mouvements_stock":
         sign = {"ENTRÉE": +1, "RETOUR": +1, "AJUSTEMENT+": +1, "SORTIE": -1, "AJUSTEMENT-": -1}.get(data.get("type_mouvement"), 0)
@@ -509,6 +642,19 @@ def _after_write(db: DB, model: str, item_id: str, data: dict, user: dict) -> No
     if model == "risques":
         p, i = float(data.get("probabilite", 3)), float(data.get("impact", 3))
         db.execute("UPDATE risques SET score=? WHERE id=?", (p * i, item_id))
+    if model == "oee_logs":
+        # v9 TAKT : calcul automatique OEE = Dispo × Perf × Qual (pattern MES — aucune saisie manuelle du résultat)
+        row = db.rows("SELECT temps_ouvert_min, temps_arret_min, takt_theorique_min, pieces_bonnes, pieces_rebut FROM oee_logs WHERE id=?", (item_id,))
+        if row:
+            try:
+                o = MoteurOEE.from_log(row[0]["temps_ouvert_min"], row[0]["temps_arret_min"], row[0]["takt_theorique_min"],
+                                       row[0]["pieces_bonnes"], row[0]["pieces_rebut"])
+                db.execute("UPDATE oee_logs SET dispo_pct=?, perf_pct=?, qual_pct=?, oee_pct=? WHERE id=?",
+                           (o["dispo_pct"], o["perf_pct"], o["qual_pct"], o["oee_pct"], item_id))
+            except ValueError:
+                pass
+    if model == "andon_signals" and data.get("statut") == "RESOLU":
+        db.execute("UPDATE andon_signals SET date_resolution=COALESCE(date_resolution, date('now')) WHERE id=?", (item_id,))
 
 
 @router.post("/{model}")
@@ -521,6 +667,12 @@ def create_item(model: str, payload: dict, request: Request):
     if spec.get("read_only"):
         raise HTTPException(403, "Modèle en lecture seule")
     data = sanitize(model, payload)
+    # v9 : valeurs par défaut du registre appliquées serveur (ERPNext-like) —
+    # évite les statuts NULL lors des créations via API.
+    for fname, fspec in spec["fields"].items():
+        if fname not in data and fspec.get("default") is not None and fspec["type"] != "password":
+            data[fname] = fspec["default"]
+    _nc_close_garde(db, model, payload.get("id") or "", data)
     missing = [f for f, s in spec["fields"].items() if s["required"] and not data.get(f)]
     if missing:
         raise HTTPException(400, f"Champs obligatoires manquants: {', '.join(missing)}")
@@ -555,6 +707,7 @@ def update_item(model: str, item_id: str, payload: dict, request: Request):
     if spec.get("read_only"):
         raise HTTPException(403, "Modèle en lecture seule")
     data = sanitize(model, payload)
+    _nc_close_garde(db, model, item_id, data)
     if model == "utilisateurs":
         if payload.get("password"):
             err = Security.policy_error(payload["password"])

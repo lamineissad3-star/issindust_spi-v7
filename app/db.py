@@ -104,6 +104,9 @@ class DB:
             self.conn.execute("ALTER TABLE logs ADD COLUMN prev_hash TEXT DEFAULT ''")
         if "entry_hash" not in log_cols:
             self.conn.execute("ALTER TABLE logs ADD COLUMN entry_hash TEXT DEFAULT ''")
+        qc_cols = {r["name"] for r in self.rows("PRAGMA table_info(quality_controls)")}
+        if qc_cols and "statut" not in qc_cols:
+            self.conn.execute("ALTER TABLE quality_controls ADD COLUMN statut TEXT DEFAULT 'OUVERT'")
 
     def seed(self) -> None:
         if self.scalar("SELECT COUNT(*) FROM utilisateurs") == 0:
@@ -165,8 +168,12 @@ class DB:
             self.cur.executemany("INSERT INTO plan_financier VALUES (?,?,?,?,?,?,?,?,?)", plan)
         if self.scalar("SELECT COUNT(*) FROM settings") == 0:
             for k, v in [("entreprise", str(Config.ENTREPRISE)), ("droit_timbre_taux_pct", "0"),
-                         ("droit_timbre_plafond", "0"), ("theme", "dark")]:
+                         ("droit_timbre_plafond", "0"), ("theme", "dark"),
+                         ("facteur_co2_kg_kwh", "0.5")]:
                 self.execute("INSERT INTO settings (key, value) VALUES (?,?)", (k, v))
+        else:
+            if self.scalar("SELECT COUNT(*) FROM settings WHERE key='facteur_co2_kg_kwh'") == 0:
+                self.execute("INSERT INTO settings (key, value) VALUES ('facteur_co2_kg_kwh', '0.5')")
         self.conn.commit()
 
     def execute(self, sql: str, params: tuple = ()) -> None:

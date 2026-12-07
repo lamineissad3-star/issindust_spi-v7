@@ -300,3 +300,85 @@ class MoteurKPI:
         if ca_facture <= 0:
             return None
         return round(float(encaisse) / float(ca_facture) * 100, 1)
+
+
+class MoteurOEE:
+    """OEE / TRS (Taux de Rendement Synthétique) — définition standard :
+    OEE = Disponibilité × Performance × Qualité.
+    Disponibilité = temps de fonctionnement / temps ouvert ;
+    Performance = (takt théorique × pièces produites) / temps de fonctionnement ;
+    Qualité = pièces bonnes / pièces produites.
+    Seuil « world-class » 85 % : convention industrielle usuelle (Dispo 90 % × Perf 95 % × Qual 99,5 %)."""
+
+    @staticmethod
+    def from_log(temps_ouvert_min: float, temps_arret_min: float, takt_theorique_min: float,
+                 pieces_bonnes: float, pieces_rebut: float) -> dict:
+        to, ta, takt, pb, pr = (float(x or 0) for x in
+                                (temps_ouvert_min, temps_arret_min, takt_theorique_min, pieces_bonnes, pieces_rebut))
+        if to <= 0:
+            raise ValueError("Le temps ouvert doit être positif.")
+        if ta < 0 or ta > to:
+            raise ValueError("Les arrêts doivent être compris entre 0 et le temps ouvert.")
+        if takt <= 0:
+            raise ValueError("Le takt théorique doit être positif.")
+        produites = pb + pr
+        dispo = (to - ta) / to
+        tf = to - ta
+        perf = (takt * produites / tf) if tf > 0 and produites > 0 else 0.0
+        perf = min(perf, 1.0)
+        qual = (pb / produites) if produites > 0 else 0.0
+        oee = dispo * perf * qual
+        return {"dispo_pct": round(dispo * 100, 2), "perf_pct": round(perf * 100, 2),
+                "qual_pct": round(qual * 100, 2), "oee_pct": round(oee * 100, 2),
+                "statut": "WORLD_CLASS" if oee >= 0.85 else ("BON" if oee >= 0.65 else ("FAIBLE" if oee >= 0.45 else "CRITIQUE"))}
+
+
+class MoteurAsset:
+    """Santé des actifs (pattern IBM/AssetOpsBench : preuves opérationnelles → prochaine action).
+    MTBF = temps de fonctionnement / nombre de pannes ; MTTR = durée moyenne de réparation."""
+
+    @staticmethod
+    def sante(nb_correctives: int, mtbf_jours: float, mttr_heures: float) -> dict:
+        nb, mtbf, mttr = int(nb_correctives or 0), float(mtbf_jours or 0), float(mttr_heures or 0)
+        score = 100.0
+        score -= min(40, nb * 8)                     # fréquence des pannes
+        if mtbf > 0:
+            score -= min(25, max(0, (90 - mtbf) * 0.25))  # MTBF < 90 j pénalise
+        score -= min(20, max(0, (mttr - 4) * 2))     # réparations longues pénalisent
+        score = max(0, round(score, 1))
+        return {"score_sante": score,
+                "statut": "BON" if score >= 75 else ("SURVEILLER" if score >= 50 else "URGENT"),
+                "recommandation": ("Maintenance préventive renforcée" if score < 50 else
+                                   ("Planifier préventive rapprochée" if score < 75 else "Poursuivre le plan actuel"))}
+
+
+class MoteurTakt:
+    """Takt time = temps disponible / demande client (rythme synchro sur la demande)."""
+
+    @staticmethod
+    def takt(temps_ouvert_min: float, demande_pieces: float) -> dict:
+        t, d = float(temps_ouvert_min or 0), float(demande_pieces or 0)
+        if t <= 0:
+            raise ValueError("Le temps disponible doit être positif.")
+        if d <= 0:
+            raise ValueError("La demande doit être positive.")
+        return {"takt_min_piece": round(t / d, 2),
+                "pieces_capables_jour": round(t / (t / d), 0),
+                "formule": "Takt = Temps disponible / Demande client"}
+
+
+class MoteurCarbone:
+    """Intensité carbone (Industrie 5.0 — durabilité). CO2 = kWh × facteur du réseau.
+    Le facteur est PARAMÉTRABLE (settings 'facteur_co2_kg_kwh') : la valeur par défaut 0,5
+    kgCO2e/kWh est un ORDRE DE GRANDEUR à faire valider par le régisseur (Base Carbone ADEME) —
+    le facteur exact du réseau algérien ne peut pas être confirmé par ce logiciel."""
+
+    @staticmethod
+    def emissions(kwh: float, facteur_kgco2_kwh: float, gaz_m3: float = 0, facteur_gaz_kgco2_m3: float = 2.0) -> dict:
+        k, f, g = float(kwh or 0), float(facteur_kgco2_kwh or 0), float(gaz_m3 or 0)
+        if k < 0 or f < 0 or g < 0:
+            raise ValueError("Les consommations et facteurs doivent être positifs ou nuls.")
+        co2_kwh = k * f
+        co2_gaz = g * float(facteur_gaz_kgco2_m3 or 0)
+        return {"co2_electricite_kg": round(co2_kwh, 1), "co2_gaz_kg": round(co2_gaz, 1),
+                "co2_total_kg": round(co2_kwh + co2_gaz, 1)}
