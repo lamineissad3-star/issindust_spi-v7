@@ -1,4 +1,6 @@
 __pycache__/
 *.pyc
 *.db
+# Generated source bundles are delivered separately, not committed.
+/release/
 .DS_Store

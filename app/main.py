@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Point d'entrée applicatif ISSINDUST-SPI v8 SENTINEL."""
+"""Point d'entrée applicatif ISSINDUST-SPI v9.4.0 TAKT."""
 from __future__ import annotations
 
 import os

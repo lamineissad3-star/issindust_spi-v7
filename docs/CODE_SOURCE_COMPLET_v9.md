@@ -1,8 +1,8 @@
 # ISSINDUST-SPI v9 « TAKT » — CODE SOURCE COMPLET
 
-> **Document de présentation pour expert** — transcriptions exactes des fichiers du dépôt
-> `lamineissad3-star/issindust_spi-v7` (branche `main`, commit `d64999f`).
-> Généré le 2026-12-08. Aucun code n'est retouché : ce document est produit par script depuis l'arbre git.
+> **Snapshot de présentation pour expert** — transcription archivée de fichiers du dépôt
+> `lamineissad3-star/issindust_spi-v7` (référence indiquée à la génération : branche `main`, commit `d64999f`).
+> Généré le 2026-12-08. Ce document décrit l'état à sa génération et **n'est plus une transcription garantie de l'arbre courant** : les correctifs issus de la campagne TAKT sont conservés dans les fichiers applicatifs et la suite `tests/test_ultra_operational.py`. Les affirmations normatives et dates figurant dans ce snapshot sont historiques et non vérifiées ici; ne pas les utiliser comme preuve de conformité. Pour le code et les règles actuels, utiliser directement l'arbre Git et les référentiels officiels à jour.
 
 ## Identité du logiciel
 

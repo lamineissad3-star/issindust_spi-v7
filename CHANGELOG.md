@@ -2,6 +2,64 @@
 
 Format : Keep a Changelog (conventions usuelles). Versionnement sémantique.
 
+## [9.4.0] — TAKT (maintenance orientée preuves et audit des inspirations)
+
+### Ajouté / amélioré
+- Nouveau modèle `maintenance_work_orders` avec actif, signal Andon lié, type, priorité, ouverture/échéance, sécurité intervention, cause, travaux, pièces, coût/arrêt, date et preuve de remise en service.
+- `/api/mes/asset-operations` et écran « Fiabilité & ordres maintenance » : parc, backlog, alertes traçables et signalement des retards vers la revue SQCDP. Les règles sont déterministes; aucune panne n'est prédite.
+- Garde-fous : un OT terminé exige travaux, revue sécurité (ou justification sans objet), date, critère et preuve de vérification; un OT terminé ne peut pas être rouvert ni supprimé.
+- La moyenne OEE globale est pondérée par le nombre de relevés. Le repère 85 % est explicitement indicatif et ne colore plus les performances comme une conformité.
+- Le vrai MTBF est « n/d » sans heures d'exploitation; l'intervalle calendaire des correctifs n'est nommé que comme proxy. Étiquette qualité générique, pas de certification ISO implicite.
+- `ISSINDUST_DATA_DIR` peut rediriger la base locale pour une recette isolée; sans variable, le chemin `~/ISSINDUST_DATA` est inchangé. Permet de tester une copie avant bascule.
+- `docs/ANALYSE_REPOS_INTEGRATION.md` documente les 25 dépôts fournis, pertinence, licences détectées, risques et feuille de route. Aucun code externe copié; certaines licences restent à vérifier.
+
+### Vérification
+- 24/24 scénarios de tests PASS; tests couvrant le parcours OT, alerte machine en panne, retard, clôture exigeant la preuve, intégrité de l'ordre, agrégation OEE pondérée et isolation par répertoire de données.
+
+## [9.3.0] — TAKT (pilotage stratégique et management quotidien)
+
+### Ajouté
+- Registre `strategic_objectives` pour objectifs Hoshin/OKR avec axe, KPI, départ/cible/actuel, responsable, échéance, cadence et preuve de source.
+- Registre d'événements `safety_events` sans champs médicaux nominatifs; la revue quotidienne signale les événements HSE ouverts et les classe P1 pour gravité grave/critique, en exigeant une vérification humaine sur site.
+- Intégration dans la revue quotidienne des pertes Kaizen/L99 avec coût estimatif positif à confirmer par le responsable.
+- `/api/management/scorecard` : scorecard équilibrée Finance / Flux industriel / Qualité / Humain / Durabilité. Formules, sources, lacunes et statut de mesure sont retournés; les cibles d'entreprise ne sont pas inventées.
+- `/api/management/daily` : file d'actions quotidienne SQCDP fondée sur Andon, NC, OF en retard, ruptures de stock et risques élevés; priorités P1–P3, action suivante et lien vers l'enregistrement source.
+- Vues SPA « Revue quotidienne SQCDP » et « Scorecard stratégique », accessibles depuis la navigation et la palette de commandes.
+- Guide métier `docs/STRATEGIE_OPERATOIRE.md`: cadence direction/atelier, déploiement par phases, limites de mesure et chaîne de valeur verre.
+
+### Vérification
+- 21/21 scénarios de la suite d'intégration PASS; nouvelles vues et endpoints couverts.
+- Les tableaux de bord distinguent explicitement cible indicative, donnée manquante, valeur saisie par responsable et mesure calculée; aucune certification ISO ou décision automatisée n'est revendiquée.
+
+## [9.2.0] — TAKT (modernisation interface & flux de travail)
+
+### Ajouté / amélioré
+- Interface adaptée aux mobiles : menu latéral tiroir avec fermeture au toucher, navigation au clavier, panneau de commandes et modales ajustées aux petits écrans.
+- Pagination réelle de 50 enregistrements par page avec recherche conservée par modèle; les bornes API déjà durcies sont respectées.
+- Accessibilité de base renforcée : focus visible, `aria-live`/état de chargement, support de la préférence « réduire les animations ».
+- Les fenêtres de formulaires avec lignes peuvent utiliser le format large sur écran de bureau.
+- Guide `docs/MISE_A_JOUR.md` : sauvegarde, mise à jour, vérification et retour arrière sans écraser les données locales.
+
+### Vérification
+- 20/20 scénarios `unittest` PASS après modernisation; compilation Python, `node --check` et `git diff --check` PASS.
+
+## [9.1.1] — TAKT (correctifs issus de la campagne ultra-opérationnelle)
+
+### Corrigé
+- **Intégrité qualité** : création directe d'une NC `NON_CONFORME` déjà `CLOS` bloquée tant qu'aucune contre-mesure liée n'existe.
+- **Données référentielles** : validation serveur des listes déroulantes, booléens, dates strictement `AAAA-MM-JJ` et références vers des enregistrements existants.
+- **CRUD** : PATCH/DELETE d'un identifiant inexistant renvoie `404`; les lignes de document orphelines sont refusées.
+- **Stocks** : quantités négatives et sorties dépassant le disponible refusées; suppression d'un mouvement comptabilisé bloquée, correction par mouvement inverse.
+- **Calculs** : patch de risque conserve les facteurs existants; cash-flow applique effectivement le décalage d'encaissement; paramètres non finis rejetés pour calculs financiers/MES/carbone.
+- **Comptabilité** : total TTC contrôlé (`HT + TVA`), émission sans montants/lignes refusée, lignes modifiées d'une facture émise resynchronisées et remplacées atomiquement. Une facture comptabilisée ne peut plus retourner en brouillon; son annulation crée une contrepassation équilibrée et sa réactivation est refusée.
+- **Sécurité/exports** : session SameSite=Strict; neutralisation CSV également pour formules précédées d'espaces; pagination bornée (1–1000).
+- **Interface** : navigation Industrie 5.0 rétablie; actions Andon/suppression de ligne compatibles CSP (plus d'attributs onclick inline).
+- **Sauvegardes** : calcul SHA-256 en flux, évitant de charger toute la base en mémoire et fermant correctement le fichier.
+
+### Vérification
+- Nouvelle campagne `tests/test_ultra_operational.py`: 20 scénarios d'intégration/calcul/limites/sécurité/performance, tous PASS dans le sandbox; test Monte Carlo exécuté à la borne de 500 000 itérations.
+- Validation syntaxique Python et JavaScript, `git diff --check` : PASS.
+
 ## [9.1.0] — TAKT (durcissement : campagne de tests limites « ultra-opérationnels »)
 
 Campagne : 88 tests de stress/limites (calculs, CRUD/API, sécurité, intégration, performance) + 64 tests de non-régression — 152/152 PASS après corrections.
@@ -21,13 +79,12 @@ Campagne : 88 tests de stress/limites (calculs, CRUD/API, sécurité, intégrati
 - **Corrigé** : relevé d'énergie **négatif** accepté (faussait l'intensité carbone, plantait `/api/i5/carbon` en 500) → **400** à la saisie + bornage défensif côté lecture.
 - **Corrigé** : lignes de documents — quantité/prix négatifs, remise 150 % (totaux négatifs), TVA hors 0-1, quantité non numérique étaient acceptés (ou 500) → **400** strict avant toute écriture.
 - **Corrigé** : `iterations` Monte Carlo non bornées (risque mémoire sur HP 340 G1) → **400** si hors 100..500 000.
-- **Corrigé** : suppression d'une **facture déjà comptabilisée** autorisée (écritures orphelines) → **409** — utiliser le statut ANNULÉE (traçabilité ISO 9001 §8.7).
+- **Corrigé** : suppression d'une **facture déjà comptabilisée** autorisée (écritures orphelines) → **409** — utiliser le statut ANNULÉE pour préserver l'intégrité du journal.
 - **Corrigé** : suppression d'une **contre-mesure rattachée à une NC close** autorisée (perte de preuve) → **409**.
 - **Durci** : export CSV — neutralisation de l'injection de formules (cellules commençant par `=`, `+`, `@`, tab ; OWASP CSV Injection).
 
 ### Limites documentées (acceptées, non bloquantes)
-- `GET /api/{modèle}?limit=-1` renvoie toute la table (SQLite : LIMIT négatif = pas de borne) — usage local mono-poste, non exposé réseau.
-- `offset` négatif traité comme 0 par SQLite ; `limit=0` renvoie une page vide avec le total exact.
+- **Corrigé en 9.1.1** : `GET /api/{modèle}?limit=-1` pouvait renvoyer toute la table (SQLite : LIMIT négatif = pas de borne); la limite est maintenant 1..1000 et l'offset doit être positif ou nul.
 - `float('nan')` dans un champ **texte** est stocké littéralement (ce n'est pas un champ numérique).
 - Prix d'article négatifs acceptés à la saisie (cas d'usage avoir/ajustement) — surveiller la valorisation ABC.
 

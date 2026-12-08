@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Configuration ISSINDUST-SPI v7 NEXUS."""
+"""Configuration ISSINDUST-SPI v9.4.0 TAKT."""
 from __future__ import annotations
 
 import os
@@ -8,7 +8,9 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class Paths:
-    base: str = field(default_factory=lambda: os.path.join(os.path.expanduser("~"), "ISSINDUST_DATA"))
+    # Default stays backward compatible; the override enables safe side-by-side staging/tests.
+    base: str = field(default_factory=lambda: os.path.abspath(os.path.expanduser(
+        os.environ.get("ISSINDUST_DATA_DIR") or os.path.join("~", "ISSINDUST_DATA"))))
 
     @property
     def db_path(self) -> str:
@@ -32,7 +34,7 @@ class Paths:
 
 
 class Config:
-    VERSION = "9.1.0"
+    VERSION = "9.4.0"
     CODENAME = "TAKT"
     PATHS = Paths()
     HOST = "127.0.0.1"

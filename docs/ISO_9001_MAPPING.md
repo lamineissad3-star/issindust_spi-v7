@@ -1,9 +1,8 @@
-# Mapping ISO 9001:2026 — ISSINDUST-SPI v8.0 « SENTINEL »
+# Correspondance qualité indicative — ISSINDUST-SPI
 
-**Référence factuelle** : ISO 9001:2026, 6ᵉ édition, publiée le **16 septembre 2026**, remplace ISO 9001:2015,
-période de transition jusqu'au **30 septembre 2029** (source : iso.org — vérifiée lors de la conception de v7).
-**Statut** : correspondances documentées entre les exigences de la norme et les fonctions du logiciel —
-ce document n'est **pas** une certification ni une attestation d'audit.
+> **Limite importante :** l'édition, la date de publication, les clauses et la période de transition d'une norme ISO doivent être vérifiées dans les publications officielles applicables. Les informations historiques ci-dessous ne sont pas une confirmation de l'édition en vigueur. Ce document décrit des correspondances fonctionnelles indicatives; il ne vaut ni analyse d'écart, ni preuve de conformité, ni avis d'auditeur, ni certification. Faire valider les exigences et le système par les responsables qualité et un organisme compétent avant toute utilisation d'audit.
+
+Les cibles mentionnées dans les tableaux sont des exemples historiques à recalibrer, et non des objectifs recommandés ou garantis.
 
 ## 1. Correspondance clauses → modules du logiciel
 

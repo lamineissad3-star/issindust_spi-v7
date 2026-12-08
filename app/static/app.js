@@ -6,8 +6,17 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const fmtDA = (v) => new Intl.NumberFormat("fr-DZ", { maximumFractionDigits: 0 }).format(v || 0) + " DA";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const state = { me: null, models: null, theme: localStorage.getItem("theme") || "dark" };
+const state = { me: null, models: null, theme: localStorage.getItem("theme") || "dark", listState: {} };
 document.body.dataset.theme = state.theme;
+
+function setSidebarOpen(open) {
+  document.body.classList.toggle("sidebar-open", Boolean(open));
+  const button = $("#btn-menu");
+  if (button) button.setAttribute("aria-expanded", String(Boolean(open)));
+}
+$("#btn-menu").addEventListener("click", () => setSidebarOpen(!document.body.classList.contains("sidebar-open")));
+$("#sidebar-backdrop").addEventListener("click", () => setSidebarOpen(false));
+window.addEventListener("resize", () => { if (window.innerWidth > 760) setSidebarOpen(false); });
 
 async function api(path, opts = {}) {
   const res = await fetch("/api" + path, {
@@ -91,9 +100,9 @@ $("#btn-pwd").addEventListener("click", () => {
 const MODULE_LABELS = {
   dashboard: "Command Center", ventes: "Ventes", achats: "Achats", stocks: "Stocks",
   production: "Production verre", equipements: "Équipements", finance: "Finance",
-  gouvernance: "Gouvernance", qms: "Qualité ISO 9001", admin: "Administration",
+  gouvernance: "Gouvernance", qms: "Qualité & HSE", i5: "Industrie 5.0", admin: "Administration",
 };
-const MODULE_ICONS = { dashboard: "⚡", ventes: "🧾", achats: "🤝", stocks: "📦", production: "🏭", equipements: "⚙️", finance: "📈", gouvernance: "🧭", qms: "🏅", admin: "🔐" };
+const MODULE_ICONS = { dashboard: "⚡", ventes: "🧾", achats: "🤝", stocks: "📦", production: "🏭", equipements: "⚙️", finance: "📈", gouvernance: "🧭", qms: "🏅", i5: "🌱", admin: "🔐" };
 
 function buildNav() {
   const groups = {};
@@ -111,12 +120,17 @@ function buildNav() {
     g.innerHTML = `<div class="nav-group-title">${MODULE_ICONS[mod]} ${MODULE_LABELS[mod]}</div>`;
     if (mod === "dashboard") {
       g.innerHTML += `<button class="nav-item" data-route="dashboard"><span class="nav-ico">⚡</span>Command Center</button>`;
+      g.innerHTML += `<button class="nav-item" data-route="m/daily_management_view"><span class="nav-ico">🧭</span>Revue quotidienne SQCDP</button>`;
+      g.innerHTML += `<button class="nav-item" data-route="m/management_scorecard_view"><span class="nav-ico">🎯</span>Scorecard stratégique</button>`;
     }
     for (const [name, spec] of items) {
       g.innerHTML += `<button class="nav-item" data-route="m/${name}"><span class="nav-ico">${spec.icon || "•"}</span>${esc(spec.label)}</button>`;
     }
     if (mod === "finance") {
       g.innerHTML += `<button class="nav-item" data-route="m/finance_view"><span class="nav-ico">📊</span>Plan & simulations</button>`;
+    }
+    if (mod === "equipements") {
+      g.innerHTML += `<button class="nav-item" data-route="m/asset_operations_view"><span class="nav-ico">🛠️</span>Fiabilité & ordres maintenance</button>`;
     }
     if (mod === "production") {
       g.innerHTML += `<button class="nav-item" data-route="m/mes_andon_view"><span class="nav-ico">🚨</span>Board Andon</button>`;
@@ -125,10 +139,11 @@ function buildNav() {
     if (mod === "i5") {
       g.innerHTML += `<button class="nav-item" data-route="m/i5_carbon_view"><span class="nav-ico">🌱</span>Carbone & énergie</button>`;
       g.innerHTML += `<button class="nav-item" data-route="m/i5_skills_view"><span class="nav-ico">🧑‍🏭</span>Compétences (I5.0)</button>`;
+      g.innerHTML += `<button class="nav-item" data-route="m/i5_development_view"><span class="nav-ico">🎓</span>Parcours de formation</button>`;
     }
     nav.appendChild(g);
   }
-  $$(".nav-item", nav).forEach((b) => (b.onclick = () => { location.hash = "#/" + b.dataset.route; }));
+  $$(".nav-item", nav).forEach((b) => (b.onclick = () => { setSidebarOpen(false); location.hash = "#/" + b.dataset.route; }));
 }
 
 async function boot() {
@@ -145,20 +160,27 @@ window.addEventListener("hashchange", route);
 
 async function route() {
   if (!state.me) return;
+  setSidebarOpen(false);
   $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.route === location.hash.replace(/^#\//, "")));
   const h = location.hash.replace(/^#\//, "");
   const c = $("#content");
+  c.setAttribute("aria-busy", "true");
   c.innerHTML = `<div class="card">Chargement…</div>`;
   try {
     if (!h || h === "dashboard") await renderDashboard(c);
+    else if (h === "m/daily_management_view") await renderDailyManagement(c);
+    else if (h === "m/management_scorecard_view") await renderScorecard(c);
+    else if (h === "m/asset_operations_view") await renderAssetOperations(c);
     else if (h === "m/finance_view") await renderFinance(c);
     else if (h === "m/mes_andon_view") await renderAndon(c);
     else if (h === "m/mes_oee_view") await renderOEE(c);
     else if (h === "m/i5_carbon_view") await renderCarbon(c);
     else if (h === "m/i5_skills_view") await renderSkills(c);
+    else if (h === "m/i5_development_view") await renderDevelopment(c);
     else if (h.startsWith("m/")) await renderModel(c, h.slice(2));
     else c.innerHTML = `<div class="card">Vue inconnue</div>`;
   } catch (e) { c.innerHTML = `<div class="card"><p class="error">${esc(e.message)}</p></div>`; }
+  finally { c.setAttribute("aria-busy", "false"); }
 }
 
 /* ================= DASHBOARD ================= */
@@ -180,6 +202,7 @@ async function renderDashboard(c) {
     <div class="page-head"><h2>⚡ Command Center</h2><span class="spacer"></span>
       <button class="btn btn-sm" id="dash-backup">💾 Sauvegarde DB</button>
       <button class="btn btn-sm" id="dash-audit">🛡 Intégrité audit</button>
+      <button class="btn btn-sm" id="dash-bi-export">⬇ CSV BI agrégé · 90 j</button>
       <button class="btn btn-sm" id="dash-refresh">↻ Actualiser</button></div>
     <div class="kpi-grid">
       ${kpi("CA facturé", fmtDA(d.ca_facture), "hors brouillons/annulés")}
@@ -210,10 +233,116 @@ async function renderDashboard(c) {
     catch (e) { toast(e.message, "err"); }
   };
   $("#dash-refresh").onclick = route;
+  $("#dash-bi-export").onclick = () => { window.location.href = "/api/analytics/operations.csv?jours=90"; };
   $("#dash-backup").onclick = async () => {
     try { const r = await api("/admin/backup", { method: "POST" }); toast("Sauvegarde : " + r.path, "ok"); }
     catch (e) { toast(e.message, "err"); }
   };
+}
+
+async function renderAssetOperations(c) {
+  const d = await api("/mes/asset-operations");
+  const pClass = (p) => p === "P1" ? "bad" : p === "P2" ? "warn" : "info";
+  const down = d.equipements.filter((e) => e.etat === "EN_PANNE").length;
+  const noHistory = d.equipements.filter((e) => !e.nb_correctives).length;
+  c.innerHTML = `
+    <div class="page-head"><h2>🛠️ Fiabilité des actifs & ordres de maintenance</h2><span class="spacer"></span>
+      <button class="btn btn-primary btn-sm" id="asset-order-new">＋ Nouvel ordre de travail</button>
+      <button class="btn btn-sm" id="asset-refresh">↻ Actualiser</button></div>
+    <p class="management-note">Vue inspirée des workflows maintenance et de l'évaluation par preuves : événement observé → priorité → ordre de travail → critère de remise en service → preuve. Les alertes utilisent les fiches saisies; elles ne prédisent pas les pannes et ne remplacent ni diagnostic technique ni procédure HSE.</p>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-label">Équipements recensés</div><div class="kpi-value">${d.equipements.length}</div><div class="kpi-hint">registre des actifs</div></div>
+      <div class="kpi ${down ? "bad" : ""}"><div class="kpi-label">Déclarés en panne</div><div class="kpi-value">${down}</div><div class="kpi-hint">état saisi dans la fiche équipement</div></div>
+      <div class="kpi ${d.ordres_ouverts.some((o) => o.priorite === "P1") ? "warn" : ""}"><div class="kpi-label">Ordres ouverts</div><div class="kpi-value">${d.ordres_ouverts.length}</div><div class="kpi-hint">dont P1 : ${d.ordres_ouverts.filter((o) => o.priorite === "P1").length}</div></div>
+      <div class="kpi"><div class="kpi-label">Historique correctif absent</div><div class="kpi-value">${noHistory}</div><div class="kpi-hint">n/d ≠ aucun risque</div></div>
+    </div>
+    <div class="card"><div class="management-section-head"><h3>Signaux à examiner — règles explicites, non prédictives</h3><span class="badge">${d.alertes.length} signal(aux)</span></div>
+      ${d.alertes.length ? `<div class="action-list">${d.alertes.map((a, i) => `<article class="action-row ${pClass(a.priorite)}">
+        <div class="action-priority"><span class="badge ${pClass(a.priorite)}">${esc(a.priorite)}</span><small>${esc(a.equipement)} · ${esc(a.atelier || "atelier n/d")}</small></div>
+        <div class="action-copy"><b>${esc(a.motif)}</b><p>${esc(a.preuve)}</p><small>À vérifier : ${esc(a.action)}</small></div>
+        <button class="btn btn-sm asset-create-order" data-index="${i}">Créer OT →</button></article>`).join("")}</div>`
+        : `<p class="empty-state">Aucun signal de maintenance calculé à partir des données présentes. Cela ne remplace pas l'inspection planifiée de l'atelier.</p>`}</div>
+    <div class="card"><div class="management-section-head"><h3>Parc équipement</h3><span class="management-footnote">Score heuristique transparent, non calibré et non prédictif.</span></div>
+      ${d.equipements.length ? `<div class="table-wrap"><table><thead><tr><th>Actif / atelier</th><th>État saisi</th><th>Criticité déclarée</th><th>OT ouverts</th><th>Pannes correctives enregistrées</th><th>Dernier correctif</th><th>Score indicatif</th><th>Fiabilité</th></tr></thead><tbody>
+      ${d.equipements.map((a) => `<tr class="asset-edit-row" data-id="${esc(a.id)}"><td><b>${esc(a.designation)}</b><small>${esc(a.atelier || "Atelier non renseigné")}</small></td><td>${esc(a.etat || "n/d")}</td><td>${esc(a.criticite ?? "n/d")}/5</td><td>${a.ordres_ouverts.length}</td><td>${a.nb_correctives}</td><td>${esc(a.dernier_correctif || "n/d")}</td><td>${a.score_sante_heuristique}/100</td><td><span class="badge ${a.etat_fiabilite === "URGENT" ? "bad" : a.etat_fiabilite === "SURVEILLER" ? "warn" : "info"}">${esc(a.etat_fiabilite)}</span></td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="empty-state">Aucun équipement enregistré.</p>`}</div>
+    <div class="card"><div class="management-section-head"><h3>Backlog des ordres de travail</h3><button class="btn btn-sm" id="asset-order-list">Ouvrir le registre →</button></div>
+      ${d.ordres_ouverts.length ? `<div class="table-wrap"><table><thead><tr><th>OT</th><th>Actif</th><th>Type</th><th>Priorité</th><th>Échéance</th><th>État</th><th>Motif</th></tr></thead><tbody>
+      ${d.ordres_ouverts.map((o) => `<tr class="work-order-row" data-id="${esc(o.id)}"><td><b>${esc(o.id)}</b></td><td>${esc(d.equipements.find((a) => a.id === o.equipement_id)?.designation || o.equipement_id)}</td><td>${esc(o.type_ordre)}</td><td><span class="badge ${pClass(o.priorite)}">${esc(o.priorite)}</span></td><td>${esc(o.date_prevue || "Non planifiée")}</td><td>${esc(o.statut)}</td><td>${esc(o.symptome)}</td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="empty-state">Aucun ordre ouvert enregistré.</p>`}</div>
+    <p class="management-footnote">${esc(d.methodologie)}</p>`;
+  $("#asset-order-new").onclick = () => formModal("maintenance_work_orders", null, { date_ouverture: d.date, type_ordre: "PREVENTIF", priorite: "P2", statut: "PLANIFIE" });
+  $("#asset-refresh").onclick = route;
+  $("#asset-order-list").onclick = () => { location.hash = "#/m/maintenance_work_orders"; };
+  $$(".asset-create-order", c).forEach((button) => button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const alert = d.alertes[Number(button.dataset.index)];
+    formModal("maintenance_work_orders", null, { equipement_id: alert.equipement_id, date_ouverture: d.date,
+      type_ordre: "CORRECTIF", priorite: alert.priorite, statut: "PLANIFIE", symptome: `${alert.motif} — ${alert.preuve}` });
+  }));
+  $$(".asset-edit-row", c).forEach((row) => row.addEventListener("click", () => formModal("equipements", row.dataset.id)));
+  $$(".work-order-row", c).forEach((row) => row.addEventListener("click", () => formModal("maintenance_work_orders", row.dataset.id)));
+}
+
+async function renderDailyManagement(c) {
+  const d = await api("/management/daily");
+  const kpi = (label, value, hint, cls = "") => `<div class="kpi ${cls}"><div class="kpi-label">${esc(label)}</div><div class="kpi-value">${esc(value)}</div><div class="kpi-hint">${esc(hint || "")}</div></div>`;
+  const priorityClass = (p) => p === "P1" ? "bad" : p === "P2" ? "warn" : "info";
+  c.innerHTML = `
+    <div class="page-head"><h2>🧭 Revue quotidienne — SQCDP</h2><span class="spacer"></span>
+      <span class="badge info">${esc(d.cadence)} · ${esc(d.date)}</span><button class="btn btn-sm" id="daily-refresh">↻ Actualiser</button></div>
+    <p class="management-note">Rituel de pilotage basé sur les faits enregistrés : Sécurité, Qualité, Coût, Délai, Personnes. Chaque alerte doit être confirmée sur le terrain et affectée à un responsable.</p>
+    <div class="kpi-grid">
+      ${kpi("Andon actifs", d.summary.andon_actifs, "signal atelier", d.summary.andon_actifs ? "bad" : "ok")}
+      ${kpi("NC ouvertes", d.summary.nc_ouvertes, "NON_CONFORME non clôturées", d.summary.nc_ouvertes ? "warn" : "ok")}
+      ${kpi("Événements HSE ouverts", d.summary.evenements_hse_ouverts, "événements à suivre", d.summary.evenements_hse_ouverts ? "bad" : "ok")}
+      ${kpi("OF en retard", d.summary.of_en_retard, "échéance passée", d.summary.of_en_retard ? "bad" : "ok")}
+      ${kpi("OT maintenance P1 / en retard", d.summary.ordres_maintenance_a_traiter, "prioritaire ou échéance dépassée", d.summary.ordres_maintenance_a_traiter ? "warn" : "ok")}
+      ${kpi("Formations à replanifier", d.summary.formations_en_retard, "action échue, revue avec la personne", d.summary.formations_en_retard ? "warn" : "ok")}
+      ${kpi("Stocks sous seuil", d.summary.stocks_sous_seuil, "mini de réapprovisionnement", d.summary.stocks_sous_seuil ? "warn" : "ok")}
+      ${kpi("OEE / TRS 30 j", d.summary.oee_30j_pct === null ? "n/d" : `${d.summary.oee_30j_pct} %`, "pondéré par les relevés disponibles")}
+      ${kpi("Créances ouvertes", fmtDA(d.summary.creances_dzd), "factures émises non soldées")}
+    </div>
+    <div class="card"><div class="management-section-head"><h3>File d'actions priorisées</h3><span class="badge">${d.actions.length} action(s)</span></div>
+      ${d.actions.length ? `<div class="action-list">${d.actions.map((a) => `<article class="action-row ${priorityClass(a.priorite)}">
+        <div class="action-priority"><span class="badge ${priorityClass(a.priorite)}">${esc(a.priorite)}</span><small>${esc(a.categorie)}</small></div>
+        <div class="action-copy"><b>${esc(a.titre)}</b><p>${esc(a.detail)}</p><small>Prochaine étape : ${esc(a.prochaine_action)}</small></div>
+        <button class="btn btn-sm action-open" data-route="${esc(a.route)}">Ouvrir →</button></article>`).join("")}</div>`
+        : `<p class="empty-state">Aucune alerte métier détectée dans les données saisies. Cela ne remplace pas la tournée terrain.</p>`}</div>
+    ${d.lacunes_de_donnees.length ? `<div class="card"><h3>Couverture des données à renforcer</h3><p class="management-note">Une absence de relevé signifie « inconnu », pas « conforme ».</p>
+      <div class="data-gap-list">${d.lacunes_de_donnees.map((g) => `<button class="data-gap" data-route="${esc(g.route)}"><b>${esc(g.domaine)}</b><span>${esc(g.message)}</span><i>Compléter →</i></button>`).join("")}</div></div>` : ""}
+    <p class="management-footnote">${esc(d.note)}</p>`;
+  $("#daily-refresh").onclick = route;
+  $$("[data-route]", c).forEach((button) => button.addEventListener("click", () => { location.hash = `#/${button.dataset.route}`; }));
+}
+
+async function renderScorecard(c) {
+  const d = await api("/management/scorecard?jours=30");
+  const formatMetric = (m) => {
+    if (m.valeur === null || m.valeur === undefined) return "n/d";
+    if (m.unite === "DZD") return fmtDA(m.valeur);
+    return `${new Intl.NumberFormat("fr-DZ", { maximumFractionDigits: 2 }).format(m.valeur)} ${m.unite}`;
+  };
+  const axisClass = (axis) => ({ FINANCE: "score-finance", "FLUX INDUSTRIEL": "score-flow", QUALITÉ: "score-quality", HUMAIN: "score-people", DURABILITÉ: "score-green" }[axis] || "");
+  c.innerHTML = `
+    <div class="page-head"><h2>🎯 Scorecard stratégique — modèle équilibré</h2><span class="spacer"></span>
+      <button class="btn btn-primary btn-sm" id="objective-new">＋ Nouvel objectif</button><button class="btn btn-sm" id="scorecard-refresh">↻ Actualiser</button></div>
+    <p class="management-note">Lecture direction : performance financière et valeur créée, fluidité industrielle, qualité, développement des personnes et impact environnemental. Les données manquantes restent explicitement « n/d ».</p>
+    <div class="scorecard-grid">${d.metrics.map((m) => `<article class="scorecard-card ${axisClass(m.axe)}">
+      <div class="scorecard-axis">${esc(m.axe)}</div><h3>${esc(m.indicateur)}</h3><div class="scorecard-value">${esc(formatMetric(m))}</div>
+      <div class="scorecard-meta">${m.cible === null ? "Cible à définir par la direction" : `Référence indicative : ${m.cible} ${esc(m.unite)}`}</div>
+      <p>${esc(m.formule)}</p><small>Source : ${esc(m.source)} · ${esc(m.etat)}</small></article>`).join("")}</div>
+    <div class="card"><div class="management-section-head"><h3>Objectifs stratégiques actifs — Hoshin / OKR</h3>
+      <span class="badge ${d.objectifs_en_retard ? "warn" : "info"}">${d.objectifs_actifs.length} actifs · ${d.objectifs_en_retard} en retard</span></div>
+      ${d.objectifs_actifs.length ? `<div class="table-wrap"><table><thead><tr><th>Axe</th><th>Objectif</th><th>Indicateur</th><th>Départ</th><th>Cible</th><th>Actuel</th><th>Progression</th><th>Échéance</th><th>Responsable</th><th>État</th></tr></thead><tbody>
+      ${d.objectifs_actifs.map((o) => `<tr data-id="${esc(o.id)}" class="objective-row"><td>${esc(o.axe)}</td><td><b>${esc(o.objectif)}</b></td><td>${esc(o.indicateur || "")}</td>
+        <td>${o.valeur_initiale ?? "n/d"} ${esc(o.unite || "")}</td><td>${o.valeur_cible ?? "n/d"} ${esc(o.unite || "")}</td><td>${o.valeur_actuelle ?? "n/d"} ${esc(o.unite || "")}</td>
+        <td>${o.progression_pct === null ? "n/d" : `${o.progression_pct} %`}</td><td>${esc(o.date_echeance || "—")}</td><td>${esc(o.responsable || "À affecter")}</td><td><span class="badge ${o.statut === "À_RISQUE" ? "warn" : "info"}">${esc(o.statut || "À_DÉMARRER")}</span></td></tr>`).join("")}</tbody></table></div>`
+        : `<p class="empty-state">Aucun objectif actif. Créez des objectifs mesurables, avec propriétaire, échéance, source de preuve et cadence de revue.</p>`}</div>
+    <div class="card scorecard-principles"><h3>Règles de gouvernance des indicateurs</h3><ul>${d.principes.map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>`;
+  $("#objective-new").onclick = () => formModal("strategic_objectives", null);
+  $("#scorecard-refresh").onclick = route;
+  $$(".objective-row", c).forEach((row) => row.addEventListener("click", () => formModal("strategic_objectives", row.dataset.id)));
 }
 
 /* ---------- mini-charts SVG zéro-dépendance ---------- */
@@ -234,8 +363,11 @@ function svgBars(data) {
 async function renderModel(c, model) {
   const spec = state.models[model];
   if (!spec) { c.innerHTML = `<div class="card">Modèle inconnu</div>`; return; }
-  const q = c._q || "";
-  const data = await api(`/${model}?q=${encodeURIComponent(q)}`);
+  const view = state.listState[model] || (state.listState[model] = { q: "", offset: 0 });
+  const q = view.q;
+  const pageSize = 50;
+  const offset = view.offset;
+  const data = await api(`/${model}?q=${encodeURIComponent(q)}&limit=${pageSize}&offset=${offset}`);
   const fields = Object.entries(spec.fields).filter(([k, f]) => f.type !== "textarea" && f.type !== "password");
   const cols = fields.slice(0, 7);
   const refNames = await loadRefNames(model, data.items);
@@ -255,11 +387,18 @@ async function renderModel(c, model) {
         <td><b>${esc(row.id)}</b></td>
         ${cols.map(([k]) => `<td>${fmtCell(model, k, row[k], refNames)}</td>`).join("")}
         <td>›</td></tr>`).join("") || `<tr><td colspan="9" style="color:var(--i-muted)">Aucun enregistrement</td></tr>`}</tbody>
-    </table></div>`;
+    </table></div>
+    <div class="table-pagination">
+      <span>Affichage ${data.total ? offset + 1 : 0}–${Math.min(offset + data.items.length, data.total)} sur ${data.total}</span>
+      <div><button class="btn btn-sm" id="m-prev" ${offset <= 0 ? "disabled" : ""}>← Précédent</button>
+      <button class="btn btn-sm" id="m-next" ${offset + data.items.length >= data.total ? "disabled" : ""}>Suivant →</button></div>
+    </div>`;
 
   $("#m-export").onclick = () => downloadCsv(model);
   if ($("#m-new")) $("#m-new").onclick = () => formModal(model, null);
-  $("#m-search").oninput = debounce((e) => { c._q = e.target.value; route(); }, 400);
+  $("#m-search").oninput = debounce((e) => { view.q = e.target.value; view.offset = 0; route(); }, 350);
+  $("#m-prev").onclick = () => { view.offset = Math.max(0, offset - pageSize); route(); };
+  $("#m-next").onclick = () => { if (offset + data.items.length < data.total) { view.offset = offset + pageSize; route(); } };
   $$("tbody tr[data-id]", c).forEach((tr) => (tr.onclick = () => formModal(model, tr.dataset.id)));
   attachToolbar(model, c);
 }
@@ -378,15 +517,18 @@ async function loadRefNames(model, items) {
 function openModal(title, bodyHtml, wide) {
   $("#modal-title").textContent = title;
   $("#modal-body").innerHTML = bodyHtml;
+  $("#modal-card").classList.toggle("modal-wide", Boolean(wide));
   $("#modal").classList.remove("hidden");
+  const firstField = $("input, select, textarea, button", $("#modal-body"));
+  if (firstField) firstField.focus();
 }
 function closeModal() { $("#modal").classList.add("hidden"); }
 $("#modal-close").onclick = closeModal;
 $("#modal").addEventListener("click", (e) => { if (e.target === $("#modal")) closeModal(); });
 
-async function formModal(model, id) {
+async function formModal(model, id, defaults = {}) {
   const spec = state.models[model];
-  const item = id ? await api(`/${model}/${id}`) : {};
+  const item = id ? await api(`/${model}/${id}`) : { ...defaults };
   const title = (id ? "Modifier " : "Nouveau ") + spec.label + (id ? ` — ${id}` : "");
   const refOptions = {};
   for (const [k, f] of Object.entries(spec.fields)) {
@@ -449,6 +591,10 @@ async function formModal(model, id) {
     };
     $("#lines-table").addEventListener("input", recalc);
     $("#lines-table").addEventListener("change", recalc);
+    $("#lines-table").addEventListener("click", (event) => {
+      const remove = event.target.closest(".line-remove");
+      if (remove) { remove.closest("tr").remove(); recalc(); }
+    });
     $("#line-add").onclick = () => { $("#lines-table tbody").insertAdjacentHTML("beforeend", lineRow({})); recalc(); };
     recalc();
   }
@@ -501,7 +647,7 @@ function lineRow(l) {
     <td><input name="l-remise_pct" type="number" step="1" value="${l.remise_pct ?? 0}" style="width:70px"></td>
     <td><select name="l-tva_taux" style="width:70px"><option value="0.19" ${(l.tva_taux ?? 0.19) == 0.19 ? "selected" : ""}>19%</option><option value="0.09" ${(l.tva_taux ?? 0.19) == 0.09 ? "selected" : ""}>9%</option><option value="0" ${l.tva_taux == 0 ? "selected" : ""}>0%</option></select></td>
     <td class="line-total num">0</td>
-    <td><button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('tr').remove()">✕</button></td>
+    <td><button type="button" class="btn btn-ghost btn-sm line-remove" aria-label="Supprimer la ligne">✕</button></td>
   </tr>`;
 }
 
@@ -515,7 +661,7 @@ async function renderAndon(c) {
       <h3 style="margin:0">${esc(s.atelier)} · <span style="color:${ANDON_COLORS[s.niveau]}">${esc(s.niveau)}</span></h3>
       <p style="margin:6px 0"><b>${esc(s.motif)}</b>${s.poste ? " · " + esc(s.poste) : ""}</p>
       <p style="color:var(--i-muted);font-size:11px;margin:0 0 6px">Signalé le ${esc(s.date_signal)} par ${esc(s.signal_par || "?")} · statut ${esc(s.statut)}</p>
-      ${s.statut !== "RESOLU" ? `<button class="btn btn-sm btn-primary" onclick="resolveAndon('${esc(s.id)}')">✔ Marquer résolu</button>` : ""}
+      ${s.statut !== "RESOLU" ? `<button class="btn btn-sm btn-primary andon-resolve" data-id="${esc(s.id)}">✔ Marquer résolu</button>` : ""}
     </div>`;
   c.innerHTML = `
     <div class="page-head"><h2>🚨 Board Andon — signaux d'atelier en temps réel</h2><span class="spacer"></span>
@@ -533,6 +679,9 @@ async function renderAndon(c) {
         : `<div class="card full"><p style="color:var(--i-ok)">✔ Aucun signal actif — tous les ateliers sont au vert.</p></div>`}
     </div>
     <p style="color:var(--i-muted);font-size:11px">Règle lean (pattern Andon) : tout signal ROUGE résolu doit être couvert par une contre-mesure permanente (module Qualité → Contre-mesures) — « stop fixing the same mistake twice ».</p>`;
+  $$(".andon-resolve", c).forEach((button) => {
+    button.addEventListener("click", () => resolveAndon(button.dataset.id));
+  });
 }
 
 window.resolveAndon = async (id) => {
@@ -543,8 +692,8 @@ window.resolveAndon = async (id) => {
 async function renderOEE(c) {
   const d = await api("/mes/oee?jours=30");
   const gauge = (a) => {
-    const oee = a.oee || 0, w = Math.min(100, oee);
-    const color = oee >= 85 ? "var(--i-ok)" : (oee >= 65 ? "#eab308" : (oee >= 45 ? "#f59e0b" : "var(--i-danger)"));
+    const oee = a.oee ?? 0, w = Math.min(100, oee);
+    const color = "var(--i-accent)";
     return `<div class="gantt-row"><span class="gantt-label">${esc(a.atelier)} <span style="color:var(--i-muted)">${a.n_releves} relevé(s)</span></span>
       <div class="gantt-track" style="height:18px;position:relative">
         <div class="gantt-bar" style="width:${w}%;background:${color}"></div>
@@ -555,12 +704,12 @@ async function renderOEE(c) {
   c.innerHTML = `
     <div class="page-head"><h2>📈 OEE / TRS — 30 derniers jours</h2></div>
     <div class="kpi-grid">
-      <div class="kpi ${d.oee_moyen >= 65 ? "ok" : (d.oee_moyen !== null ? "warn" : "")}"><div class="kpi-label">OEE moyen tous ateliers</div>
+      <div class="kpi"><div class="kpi-label">OEE moyen pondéré — tous relevés</div>
         <div class="kpi-value">${d.oee_moyen === null ? "n/d" : d.oee_moyen + " %"}</div><div class="kpi-hint">calcul automatique Dispo × Perf × Qual</div></div>
-      <div class="kpi"><div class="kpi-label">Cible « world-class »</div><div class="kpi-value">85 %</div><div class="kpi-hint">convention industrielle usuelle</div></div>
+      <div class="kpi"><div class="kpi-label">Repère indicatif</div><div class="kpi-value">${d.repere_indicatif_pct} %</div><div class="kpi-hint">non universel — cible à définir localement, par atelier</div></div>
     </div>
     <div class="dash-grid">
-      <div class="card full"><h3>🏭 OEE par atelier (barre verticale blanche = cible 85 %)</h3>
+      <div class="card full"><h3>🏭 OEE par atelier (barre verticale = repère indicatif, non contractuel)</h3>
         ${d.par_atelier.length ? d.par_atelier.map(gauge).join("") : `<p style="color:var(--i-muted)">Aucun relevé — Production verre → Relevés OEE/TRS (le calcul est automatique à l'enregistrement).</p>`}</div>
       <div class="card"><h3>⏸ Pertes par motif d'arrêt (Pareto des arrêts)</h3>
         ${d.pertes_par_motif.length ? d.pertes_par_motif.map((m) => `<div class="gantt-row"><span class="gantt-label">${esc(m.arret_motif)}</span><div class="gantt-track"><div class="gantt-bar" style="width:${Math.min(100, m.total_min / 6)}%;background:var(--i-warn)"></div></div><span class="gantt-pct">${m.total_min} min</span></div>`).join("") : `<p style="color:var(--i-muted)">Aucun arrêt enregistré.</p>`}</div>
@@ -584,6 +733,41 @@ async function renderCarbon(c) {
       <tbody>${d.ateliers.map((a) => `<tr><td><b>${esc(a.atelier)}</b></td><td class="num">${a.kwh}</td><td class="num">${a.m2}</td><td class="num">${a.co2_electricite_kg}</td><td class="num">${a.co2_gaz_kg}</td><td class="num">${a.co2_total_kg}</td><td class="num">${a.co2_par_m2_kg ?? "n/d"}</td></tr>`).join("")}</tbody></table></div>`
       : `<p style="color:var(--i-muted)">Aucun relevé — Industrie 5.0 → Énergie & carbone (saisir kWh et m² produits).</p>`}</div></div>
     <p style="color:var(--i-muted);font-size:11px">⚠ ${esc(d.note)}</p>`;
+}
+
+async function renderDevelopment(c) {
+  const d = await api("/i5/development");
+  const needs = d.besoins_declares;
+  const actions = d.actions;
+  const overdue = (a) => a.statut !== "TERMINE" && a.statut !== "ANNULE" && a.date_prevue && a.date_prevue < d.date;
+  c.innerHTML = `
+    <div class="page-head"><h2>🎓 Parcours de formation & développement</h2><span class="spacer"></span>
+      <button class="btn btn-primary btn-sm" id="training-new">＋ Nouvelle action</button><button class="btn btn-sm" id="training-refresh">↻ Actualiser</button></div>
+    <p class="management-note">Parcours inspiré des systèmes d'apprentissage : besoin explicitement déclaré → objectif observable → tutorat/formation → évaluation et preuve. Les compétences ne sont jamais promues automatiquement; l'évaluation reste humaine et doit être discutée avec la personne concernée.</p>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-label">Besoins déclarés</div><div class="kpi-value">${d.summary.besoins_declares}</div><div class="kpi-hint">depuis la matrice opérateur-compétence</div></div>
+      <div class="kpi"><div class="kpi-label">Actions ouvertes</div><div class="kpi-value">${d.summary.actions_ouvertes}</div><div class="kpi-hint">planifiées ou en cours</div></div>
+      <div class="kpi ${d.summary.actions_en_retard ? "warn" : ""}"><div class="kpi-label">Actions échues</div><div class="kpi-value">${d.summary.actions_en_retard}</div><div class="kpi-hint">date planifiée dépassée</div></div>
+      <div class="kpi"><div class="kpi-label">Actions documentées comme terminées</div><div class="kpi-value">${d.summary.actions_terminees}</div><div class="kpi-hint">clôture avec preuve et évaluation</div></div>
+    </div>
+    <div class="card"><div class="management-section-head"><h3>Besoins de formation déclarés</h3><span class="badge">${needs.length}</span></div>
+      ${needs.length ? `<div class="table-wrap"><table><thead><tr><th>Personne</th><th>Atelier</th><th>Compétence</th><th>Niveau saisi</th><th>Observation</th><th>Parcours</th></tr></thead><tbody>
+      ${needs.map((g, i) => `<tr><td><b>${esc(g.operateur)}</b></td><td>${esc(g.atelier || "—")}</td><td>${esc(g.competence)}</td><td>${esc(g.niveau || "n/d")}</td><td>${esc(g.observations || "—")}</td><td>${g.action_existante ? `<span class="badge info">Action déjà ouverte</span>` : `<button class="btn btn-sm training-from-gap" data-index="${i}">Planifier →</button>`}</td></tr>`).join("")}</tbody></table></div>`
+        : `<p class="empty-state">${d.etat_donnees === "AUCUNE_ACTION_ENREGISTREE" ? "Aucun besoin ni parcours saisi. Évaluer les compétences avec l'encadrement et les personnes concernées." : "Aucun besoin de formation actuellement marqué dans la matrice."}</p>`}</div>
+    <div class="card"><div class="management-section-head"><h3>Registre des actions de développement</h3><span class="badge">${actions.length} enregistrement(s)</span></div>
+      ${actions.length ? `<div class="table-wrap"><table><thead><tr><th>Personne</th><th>Compétence</th><th>Objectif</th><th>Mode</th><th>Prévue</th><th>État</th><th>Résultat</th><th>Preuve</th></tr></thead><tbody>
+      ${actions.map((a) => `<tr class="training-action-row" data-id="${esc(a.id)}"><td><b>${esc(a.operateur)}</b><small>${esc(a.atelier || "")}</small></td><td>${esc(a.competence)}</td><td>${esc(a.objectif_pedagogique)}</td><td>${esc(a.mode_formation)}</td><td>${esc(a.date_prevue || "—")}${overdue(a) ? ` <span class="badge warn">ÉCHUE</span>` : ""}</td><td>${esc(a.statut)}</td><td>${esc(a.resultat || "A_EVALUER")}</td><td>${a.preuve ? "Documentée" : "À renseigner"}</td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="empty-state">Aucune action de formation enregistrée.</p>`}</div>
+    <p class="management-footnote">${esc(d.note)}</p>`;
+  $("#training-new").onclick = () => formModal("training_actions", null);
+  $("#training-refresh").onclick = route;
+  $$(".training-from-gap", c).forEach((button) => button.addEventListener("click", () => {
+    const gap = needs[Number(button.dataset.index)];
+    formModal("training_actions", null, { operateur: gap.operateur, atelier: gap.atelier, competence: gap.competence,
+      objectif_pedagogique: `Développer ${gap.competence} à partir du niveau ${gap.niveau || "à évaluer"}; préciser une tâche observable et les critères de réussite.`,
+      mode_formation: "TUTORAT", date_prevue: d.date, statut: "PLANIFIE" });
+  }));
+  $$(".training-action-row", c).forEach((row) => row.addEventListener("click", () => formModal("training_actions", row.dataset.id)));
 }
 
 async function renderSkills(c) {
@@ -612,7 +796,7 @@ async function renderSkills(c) {
 $("#btn-palette").onclick = () => openPalette();
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
-  if (e.key === "Escape") { $("#palette").classList.add("hidden"); closeModal(); }
+  if (e.key === "Escape") { $("#palette").classList.add("hidden"); closeModal(); setSidebarOpen(false); }
 });
 function openPalette() {
   const wrap = $("#palette");
@@ -623,7 +807,11 @@ function openPalette() {
   inp.focus();
 }
 function renderPalette(q) {
-  const entries = [["dashboard", "Command Center", "⚡", "Vue"]];
+  const entries = [["dashboard", "Command Center", "⚡", "Vue"],
+    ["m/asset_operations_view", "Fiabilité actifs & ordres maintenance", "🛠️", "Équipements"],
+    ["m/i5_development_view", "Parcours de formation & développement", "🎓", "Industrie 5.0"],
+    ["m/daily_management_view", "Revue quotidienne SQCDP", "🧭", "Pilotage"],
+    ["m/management_scorecard_view", "Scorecard stratégique Hoshin / OKR", "🎯", "Pilotage"]];
   for (const [name, spec] of Object.entries(state.models || {})) {
     entries.push([`m/${name}`, spec.label, spec.icon || "•", MODULE_LABELS[spec.module] || spec.module]);
   }
@@ -683,7 +871,7 @@ async function renderFinance(c) {
   c.innerHTML = `
     <div class="page-head"><h2>📈 Finance — pilotage, simulations, rentabilité</h2></div>
     <div class="dash-grid">
-      ${kpis ? `<div class="card full"><h3>🎯 Tableau de bord de gestion ${kpis.annee} — indicateurs & formules (traçabilité ISO)</h3>
+      ${kpis ? `<div class="card full"><h3>🎯 Tableau de bord de gestion ${kpis.annee} — indicateurs & formules</h3>
         <div class="table-wrap"><table><thead><tr><th>Indicateur</th><th>Valeur</th><th>Cible</th><th>Formule (auditable)</th></tr></thead>
         <tbody>${kpis.kpis.map(kpiRow).join("")}</tbody></table></div></div>` : ""}
       ${be ? `<div class="card"><h3>⚖️ Seuil de rentabilité (coût-volume-profit)</h3>
@@ -704,7 +892,8 @@ async function renderFinance(c) {
           <div class="kpi"><div class="kpi-label">P50 médian</div><div class="kpi-value">${fmtDA(mc.p50)}</div></div>
           <div class="kpi ok"><div class="kpi-label">P90 optimiste</div><div class="kpi-value">${fmtDA(mc.p90)}</div></div></div>`
           : `<p class="error">${esc(mc.message)}</p>`) : "Calcul indisponible"}</div>
-      <div class="card"><h3>💧 Cash-flow prévisionnel 12 mois (CA +2 %/mois)</h3>
+      <div class="card"><h3>💧 Cash-flow prévisionnel 12 mois (CA +2 %/mois, encaissement à 1 mois)</h3>
+        <p style="color:var(--i-muted);font-size:11px;margin-bottom:8px">Hypothèse : aucun encaissement antérieur au début de la simulation (M1 = 0).</p>
         ${cf ? `<div class="table-wrap"><table><thead><tr><th>Mois</th><th>CA</th><th>Encaissement</th><th>Marge</th><th>Résultat</th></tr></thead>
         <tbody>${cf.map((m) => `<tr><td>M${m.mois}</td><td class="num">${fmtDA(m.ca)}</td><td class="num">${fmtDA(m.encaissement)}</td><td class="num">${fmtDA(m.marge)}</td><td class="num" style="color:${m.resultat >= 0 ? "var(--i-ok)" : "var(--i-danger)"}">${fmtDA(m.resultat)}</td></tr>`).join("")}</tbody></table></div>` : ""}</div>
       <div class="card full"><h3>📒 Journal comptable simplifié (écritures récentes)</h3>

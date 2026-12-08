@@ -1,43 +1,49 @@
-# Lean Manufacturing & Industrie 5.0 — ISSINDUST-SPI v9.0 « TAKT »
+# Lean Manufacturing & Industrie 5.0 — ISSINDUST-SPI 9.4.0 TAKT
 
-**Références vérifiées** (README des dépôts étudiés, patterns uniquement — aucun code copié) :
-- **IBM/AssetOpsBench** — benchmark industriel IBM : « connecte observations capteurs, connaissance des défaillances, analyse de séries temporelles et flux de maintenance » → module Santé des actifs (MTBF/MTTR/score).
-- **ricefishtech/industry4.0-mes** — MES open source (exécution fabrication) → relevés OEE/TRS, board andon.
-- **crbnos/carbon** — ERP+MRP+MES+QMS unifié, traçabilité lot/série → intégration CQ ↔ contre-mesures ↔ production.
-- **PrimeFoldTools/Andon** — « Stop fixing the same mistake twice » : tout défaut → cause racine → contre-mesure **permanente** ; « pas de "terminé" sans preuve » → règle serveur : **une NC ne peut pas être close sans contre-mesure enregistrée**.
-- **huynhkhuanit/aiot-elearning-platform** — écosystème d'apprentissage aligné Industrie 5.0 → matrice de compétences (human-centric).
+Ce document décrit les capacités réellement présentes et leur limite de mesure. Il s'agit d'une conception inspirée de pratiques industrielles, pas d'une revendication d'adhésion à une norme, d'un audit ou d'une certification. L'analyse des 25 dépôts et de leurs licences est dans [ANALYSE_REPOS_INTEGRATION.md](ANALYSE_REPOS_INTEGRATION.md).
 
-## 1. Lean Manufacturing implémenté
+## 1. Boucle d'exécution Lean
 
-| Outil lean | Implémentation v9 | Formule / règle |
+| Pratique | Fonction du produit | Règle de pilotage / limite |
 |---|---|---|
-| **OEE / TRS** | `oee_logs` + moteur `MoteurOEE` — calcul **automatique** à l'enregistrement | OEE = Disponibilité × Performance × Qualité ; cible « world-class » 85 % (convention usuelle 90×95×99,5) |
-| **Andon** | `andon_signals` (VERT/JAUNE/ORANGE/ROUGE) + board temps réel | Signal ROUGE actif = alerte dans le Command Center ; résolution horodatée ; délai moyen mesuré |
-| **Contre-mesures permanentes** | `countermeasures` (5 pourquoi, type POKA_YOKE/STANDARD/FORMATION/MATERIEL) | **Bloquant serveur** : NC NON_CONFORME → statut CLOS refusé (HTTP 400) sans contre-mesure liée (réf. origine) |
-| **Pareto des arrêts** | Agrégation des pertes par motif (PANNE, SMED_CHANGEMENT_SERIE, MANQUE_MP…) | Affiché dans OEE → « Pertes par motif » |
-| **Takt time** | moteur `MoteurTakt` + endpoint `/api/mes/takt` | Takt = temps disponible / demande client |
-| **Heijunka / HARA HACHI BU** (conservé v7) | capacités vs charge 80 % | Command Center |
+| SQCDP et management visuel | Revue quotidienne avec actions P1–P3 | Alertes construites uniquement à partir des saisies présentes; confirmer sur le terrain et nommer un pilote. |
+| Andon | Signaux vert/jaune/orange/rouge par atelier | Un signal rouge reste un signal déclaré; il ne détecte pas automatiquement une situation dangereuse. |
+| OEE/TRS | Calcul disponibilité × performance × qualité par relevé; agrégat global pondéré par relevés | Les 85 % apparaissent uniquement comme repère indicatif; définir cible, exclusions et dénominateur par atelier. Le taux ne mesure pas tout le système de production. |
+| Pareto des pertes | Temps d'arrêt par motif saisi | Utiliser des catégories stables, une période et un périmètre définis; l'effet Pareto est descriptif, pas causal. |
+| Takt | Temps disponible / demande déclarée | Séparer temps planifié et temps net; ne pas confondre takt client et cadence machine. |
+| Kaizen / CAPA | Pertes L99, cause racine, action et contre-mesures permanentes | Le coût/gain estimé doit être confirmé par le responsable; clôture NC bloquée sans contre-mesure liée. |
+| Maintenance | Ordres de travail et historique correctif | OT inclut priorité, date, sécurité, travaux, arrêt/coût et preuve de remise en service; la clôture exige une revue humaine et des preuves. |
 
-## 2. Industrie 5.0 (les 3 piliers)
+## 2. Fiabilité des équipements : prudence sur les indicateurs
 
-Définition de référence : concept promu par la **Commission européenne** (brief politique 2021 « Industry 5.0 — towards a sustainable, human-centric and resilient European industry ») — une industrie **centrée sur l'humain**, **résiliente** et **durable**. Le programme Horizon Europe finance des projets sur ce cadre (source : commission européenne, citée à titre de définition).
+La vue Fiabilité expose état déclaré, criticité, ordres ouverts, interventions correctives et signaux. Une règle locale transparente produit un **score heuristique de triage** pour aider à examiner des dossiers. Ce score n'est ni une probabilité de panne ni une recommandation automatique de maintenance.
 
-| Pilier | Implémentation v9 |
-|---|---|
-| **Human-centric** | `skills_matrix` : évaluation 0–4 par compétence (aucun→formateur), besoins formation, taux de polyvalence (résilience organisationnelle) ; l'Andon donne la parole à l'opérateur (signal_par) |
-| **Résilient** | Santé des actifs (MTBF/MTTR/score + recommandation), polyvalence des équipes, maintenance préventive vs corrective |
-| **Durable** | `energy_readings` + `MoteurCarbone` : kWh/m², CO₂ par atelier et intensité kgCO₂e/m² ; **facteur réseau paramétrable** (`facteur_co2_kg_kwh`, défaut 0,5 = ordre de grandeur — à faire valider par le régisseur, Base Carbone ADEME ; le facteur exact du réseau algérien ne peut pas être confirmé par ce logiciel) |
+Le système ne possède pas encore un compteur fiable d'heures de fonctionnement par actif : le **MTBF réel n'est donc pas calculé**. L'intervalle calendaire entre interventions, quand il existe, est seulement un proxy descriptif. Le MTTR n'est visible que si des durées d'arrêt ont été enregistrées. Aucun capteur, diagnostic de série temporelle ou seuil de remplacement n'est inféré par défaut.
 
-## 3. Spécifique transformation du verre
+La prochaine étape réaliste est de consolider identité machine, heures de marche, arrêts planifiés/non planifiés, code de défaillance, pièces consommées et vérification post-intervention. Les règles devront ensuite être étalonnées par les techniciens à partir de données locales et contrôlées sur un historique séparé avant une éventuelle automatisation.
 
-- Pertes par motif adaptées : SMED (changement de série — criticité du façonnage), ATTENTE_CQ (verre = contrôle obligatoire avant expédition).
-- Intensité carbone **par m² produit** : unité pertinente pour le verre plat (comparaison inter-ateliers : découpe, feuilletage énergivore, trempe).
-- Matrice de compétences pré-remplie avec les métiers du verre : DÉCOUPE, FAÇONNAGE, FEUILLETAGE, TREMPE, DOUBLAGE_IGU, SABLAGE, LAQUAGE, CONTRÔLE_QUALITÉ.
-- Cohérence avec l'existant : OEE par atelier A1–A10 (mêmes codes que capacités/CARA HACHI BU), CQ liés aux OF, contre-mesures liées aux CQ.
+## 3. Transformation du verre plat
 
-## 4. Boucle d'amélioration complète (KAIZEN opérationnalisé)
+Le flux à structurer est :
 
-```
-Signal (Andon/CQ/audit) → Cause racine (5 pourquoi) → Contre-mesure permanente
-   → Preuve de clôture (bloquant serveur) → OEE mesuré → Pareto des pertes → nouveau signal…
-```
+**Devis et commande → validation du type/épaisseur/format → approvisionnement et lot matière → plan de coupe → OF et gamme d'atelier → contrôle qualité → emballage/livraison → facture et encaissement.**
+
+Les paramètres propres aux produits (float, feuilleté, trempé, IGU, façonné), lots, sens de fabrication, intercalaires, traitements, tolérances, équipements de protection et critères de libération doivent être formalisés dans des instructions validées par les responsables de l'entreprise. Le logiciel ne remplace pas un logiciel d'imbrication 2D certifié par l'atelier, les fiches techniques fournisseurs, la métrologie, les validations d'essais ou la traçabilité physique.
+
+Déploiement progressif suggéré : 5S sur postes/racks et zones de chutes; VSM du délai commande-expédition; SMED sur changements de série; maintenance autonome/planifiée; analyse des causes de casse et retouches; règles FIFO adaptées à chaque matière; boucle CAPA vérifiée avant clôture.
+
+## 4. Industrie 5.0 et développement des personnes
+
+Le produit vise un pilotage centré sur l'humain, la résilience du flux et la réduction des impacts, sans scorer des personnes comme des actifs. La matrice de compétences est une saisie de supervision et ne mesure ni productivité individuelle ni aptitude médicale. Les besoins de formation sont des indications à traiter avec l'opérateur et le responsable habilité. Les événements HSE sont consignés sans champs médicaux nominatifs; ils ne remplacent pas les procédures d'urgence, les déclarations requises ni une analyse HSE qualifiée.
+
+Le volet durabilité agrège énergie saisie et surface produite. Le facteur d'émission électricité par défaut est seulement indicatif et configurable; il doit être remplacé par un facteur documenté pour le périmètre, la période et la source énergétique considérés. Les résultats ne constituent pas un bilan carbone vérifié ni une déclaration environnementale.
+
+## 5. Gouvernance et adoption
+
+Pour chaque KPI et règle, faire approuver une fiche locale : propriétaire, définition, périmètre, unité, source, fréquence, cible, seuils, exclusions, date de révision et réaction. Ne pas convertir automatiquement une donnée absente en zéro ou en « conforme ». Tester les règles avec des historiques vérifiés et des cas limites.
+
+Cadence recommandée à adapter à l'entreprise : revue courte de poste; revue hebdomadaire capacité/commande/approvisionnement; revue mensuelle direction avec finance, qualité, HSE, équipement, énergie et actions échues. Les seuils d'alerte doivent être expliqués, calibrés et approuvés localement.
+
+## 6. Référentiels et limites
+
+Les liens vers les projets open source sont des inspirations techniques et conceptuelles, pas des références de conformité à eux seuls. Vérifier la version officielle et le texte applicable de chaque référentiel avant de faire une déclaration d'audit. Les obligations algériennes comptables, fiscales, sociales, HSE, de protection des données et de sécurité des produits doivent être validées par les professionnels compétents en Algérie. ISSINDUST-SPI ne certifie pas la conformité à ISO 9001:2026 ni à une réglementation locale.

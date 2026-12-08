@@ -240,7 +240,11 @@ class DB:
         dst = sqlite3.connect(dest)
         self.conn.backup(dst)
         dst.close()
-        sha = hashlib.sha256(open(dest, "rb").read()).hexdigest()
+        digest = hashlib.sha256()
+        with open(dest, "rb") as backup_file:
+            for chunk in iter(lambda: backup_file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        sha = digest.hexdigest()
         with open(dest + ".sha256", "w", encoding="utf-8") as f:
             f.write(f"{sha}  {os.path.basename(dest)}\n")
         self.log("SYSTÈME", "BACKUP", details=os.path.basename(dest))

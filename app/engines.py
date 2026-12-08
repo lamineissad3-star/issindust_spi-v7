@@ -77,13 +77,17 @@ class MoteurPortfolio:
 
 
 def run_monte_carlo(ca_base: float, marge_pct: float, resultat_net_base: float, iterations: int = 2000):
+    ca_base, marge_pct, resultat_net_base = map(float, (ca_base, marge_pct, resultat_net_base))
+    if not all(math.isfinite(x) for x in (ca_base, marge_pct, resultat_net_base)):
+        raise ValueError("Les paramètres Monte Carlo doivent être finis.")
+    if ca_base <= 0 or not 0 <= marge_pct <= 100 or int(iterations) < 1:
+        raise ValueError("CA doit être positif, marge entre 0 et 100 % et itérations ≥ 1.")
     try:
         import numpy as np
     except Exception:
         return None
-    ca_base = float(ca_base)
-    marge = float(marge_pct) / 100
-    charges_fixes = ca_base * marge - float(resultat_net_base)
+    marge = marge_pct / 100
+    charges_fixes = ca_base * marge - resultat_net_base
     if charges_fixes < 0:
         raise ValueError("Incohérence : résultat net supérieur au CA×marge. Vérifiez les saisies.")
     ca_sim = np.random.normal(ca_base, ca_base * 0.20, int(iterations))
@@ -147,14 +151,20 @@ class MoteurVerre:
 
     @staticmethod
     def plan_stats(largeur_feuille_mm: float, hauteur_feuille_mm: float, pieces: list[dict], cout_m2: float = 0, marge_pct: float = 35) -> dict:
+        largeur_feuille_mm, hauteur_feuille_mm = float(largeur_feuille_mm), float(hauteur_feuille_mm)
+        cout_m2, marge_pct = float(cout_m2 or 0), float(marge_pct or 0)
+        if not all(math.isfinite(x) for x in (largeur_feuille_mm, hauteur_feuille_mm, cout_m2, marge_pct)):
+            raise ValueError("Dimensions, coût et marge doivent être finis.")
         surface_feuille = MoteurVerre.surface_m2(largeur_feuille_mm, hauteur_feuille_mm)
         if surface_feuille <= 0:
             raise ValueError("Dimensions de feuille invalides (largeur et hauteur strictement positives).")
         for p in pieces:
             try:
                 lp, hp, q = float(p.get("largeur", 0) or 0), float(p.get("hauteur", 0) or 0), int(p.get("quantite", 1) or 1)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 raise ValueError("Pièce invalide : dimensions numériques attendues (mm) et quantité entière.")
+            if not (math.isfinite(lp) and math.isfinite(hp)):
+                raise ValueError("Pièce invalide : dimensions finies requises.")
             if lp <= 0 or hp <= 0 or q < 1:
                 raise ValueError("Pièce invalide : dimensions strictement positives et quantité ≥ 1.")
         surface_utile = sum(MoteurVerre.surface_m2(p["largeur"], p["hauteur"], int(p.get("quantite", 1))) for p in pieces)
@@ -205,13 +215,22 @@ class MoteurBATNA:
 class MoteurCashflow:
     @staticmethod
     def previsionnel_12_mois(ca_mensuel: float, marge_pct: float, charges_fixes_mensuelles: float, encaissement_delai_mois: int = 1) -> list[dict]:
-        out = []
-        ca = float(ca_mensuel)
+        ca_base, marge_pct, charges = map(float, (ca_mensuel, marge_pct, charges_fixes_mensuelles))
+        delai = int(encaissement_delai_mois)
+        if not all(math.isfinite(x) for x in (ca_base, marge_pct, charges)):
+            raise ValueError("Les paramètres du cash-flow doivent être finis.")
+        if ca_base < 0 or charges < 0 or not 0 <= marge_pct <= 100 or delai < 0:
+            raise ValueError("CA et charges doivent être ≥ 0, marge entre 0 et 100 %, délai ≥ 0 mois.")
+        out, ventes = [], []
+        ca = ca_base
         for m in range(1, 13):
-            encaissement = ca if m - encaissement_delai_mois <= 0 else ca * (0.7 if m - encaissement_delai_mois == 1 else 0.95)
-            marge = encaissement * float(marge_pct) / 100
-            net = marge - float(charges_fixes_mensuelles)
-            out.append({"mois": m, "ca": round(ca, 2), "encaissement": round(encaissement, 2), "marge": round(marge, 2), "resultat": round(net, 2)})
+            ventes.append(ca)
+            source_month = m - delai
+            encaissement = ventes[source_month - 1] if source_month >= 1 else 0.0
+            marge = encaissement * marge_pct / 100
+            net = marge - charges
+            out.append({"mois": m, "ca": round(ca, 2), "encaissement": round(encaissement, 2),
+                        "marge": round(marge, 2), "resultat": round(net, 2)})
             ca *= 1.02
         return out
 
@@ -224,6 +243,8 @@ class MoteurBreakeven:
     @staticmethod
     def seuil(charges_fixes: float, ca: float, couts_variables: float) -> dict:
         cf, ca, cv = float(charges_fixes), float(ca), float(couts_variables)
+        if not all(math.isfinite(x) for x in (cf, ca, cv)):
+            raise ValueError("Les paramètres de seuil doivent être finis.")
         if cf < 0:
             raise ValueError("Les charges fixes ne peuvent pas être négatives.")
         if ca <= 0:
@@ -254,6 +275,8 @@ class MoteurSensibilite:
                 variations: dict | None = None) -> list[dict]:
         """variations: {'ca': pct, 'prix': pct, 'matieres_premieres': pct, 'charges_fixes': pct}"""
         ca, tm, cf = float(ca), float(taux_marge_pct), float(charges_fixes)
+        if not all(math.isfinite(x) for x in (ca, tm, cf)):
+            raise ValueError("Les paramètres Tornado doivent être finis.")
         if ca <= 0 or cf < 0:
             raise ValueError("CA doit être positif et charges fixes non négatives.")
         if not (0 <= tm <= 100):
@@ -322,6 +345,8 @@ class MoteurOEE:
                  pieces_bonnes: float, pieces_rebut: float) -> dict:
         to, ta, takt, pb, pr = (float(x or 0) for x in
                                 (temps_ouvert_min, temps_arret_min, takt_theorique_min, pieces_bonnes, pieces_rebut))
+        if not all(math.isfinite(x) for x in (to, ta, takt, pb, pr)):
+            raise ValueError("Les valeurs OEE doivent être finies.")
         if to <= 0:
             raise ValueError("Le temps ouvert doit être positif.")
         if ta < 0 or ta > to:
@@ -343,16 +368,19 @@ class MoteurOEE:
 
 
 class MoteurAsset:
-    """Santé des actifs (pattern IBM/AssetOpsBench : preuves opérationnelles → prochaine action).
-    MTBF = temps de fonctionnement / nombre de pannes ; MTTR = durée moyenne de réparation."""
+    """Score heuristique de triage, non prédictif et à calibrer avec l'entreprise.
+
+    L'intervalle fourni est calendaire entre correctifs, pas un MTBF (heures de fonctionnement
+    indisponibles dans le modèle actuel). Ses coefficients sont des règles indicatives locales.
+    """
 
     @staticmethod
-    def sante(nb_correctives: int, mtbf_jours: float, mttr_heures: float) -> dict:
-        nb, mtbf, mttr = int(nb_correctives or 0), float(mtbf_jours or 0), float(mttr_heures or 0)
+    def sante(nb_correctives: int, intervalle_correctif_jours: float, mttr_heures: float) -> dict:
+        nb, intervalle, mttr = int(nb_correctives or 0), float(intervalle_correctif_jours or 0), float(mttr_heures or 0)
         score = 100.0
-        score -= min(40, nb * 8)                     # fréquence des pannes
-        if mtbf > 0:
-            score -= min(25, max(0, (90 - mtbf) * 0.25))  # MTBF < 90 j pénalise
+        score -= min(40, nb * 8)                     # fréquence observée, sans probabilité de panne
+        if intervalle > 0:
+            score -= min(25, max(0, (90 - intervalle) * 0.25))  # proxy calendaire, à contextualiser
         score -= min(20, max(0, (mttr - 4) * 2))     # réparations longues pénalisent
         score = max(0, round(score, 1))
         return {"score_sante": score,
@@ -367,6 +395,8 @@ class MoteurTakt:
     @staticmethod
     def takt(temps_ouvert_min: float, demande_pieces: float) -> dict:
         t, d = float(temps_ouvert_min or 0), float(demande_pieces or 0)
+        if not (math.isfinite(t) and math.isfinite(d)):
+            raise ValueError("Le temps disponible et la demande doivent être finis.")
         if t <= 0:
             raise ValueError("Le temps disponible doit être positif.")
         if d <= 0:
@@ -385,9 +415,12 @@ class MoteurCarbone:
     @staticmethod
     def emissions(kwh: float, facteur_kgco2_kwh: float, gaz_m3: float = 0, facteur_gaz_kgco2_m3: float = 2.0) -> dict:
         k, f, g = float(kwh or 0), float(facteur_kgco2_kwh or 0), float(gaz_m3 or 0)
-        if k < 0 or f < 0 or g < 0:
+        fg = float(facteur_gaz_kgco2_m3 or 0)
+        if not all(math.isfinite(x) for x in (k, f, g, fg)):
+            raise ValueError("Les consommations et facteurs doivent être finis.")
+        if k < 0 or f < 0 or g < 0 or fg < 0:
             raise ValueError("Les consommations et facteurs doivent être positifs ou nuls.")
         co2_kwh = k * f
-        co2_gaz = g * float(facteur_gaz_kgco2_m3 or 0)
+        co2_gaz = g * fg
         return {"co2_electricite_kg": round(co2_kwh, 1), "co2_gaz_kg": round(co2_gaz, 1),
                 "co2_total_kg": round(co2_kwh + co2_gaz, 1)}

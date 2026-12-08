@@ -1,0 +1,58 @@
+# Audit d'intégration des dépôts proposés — ISSINDUST-SPI
+
+**État de l'audit : 8 décembre 2026.** Les dépôts ci-dessous ont été examinés à partir de leurs métadonnées GitHub, README, arborescences visibles et licences déclarées lorsqu'elles existent. La présence d'une licence au niveau du dépôt ne couvre pas automatiquement les jeux de données, captures, modèles binaires ou dépendances tierces. Aucun code source externe n'est importé par cette évolution; les fonctionnalités sont conçues dans l'architecture existante et les obligations de licence sont conservées à l'esprit.
+
+## Décision produit
+
+ISSINDUST-SPI reste une application locale FastAPI/SQLite, sans dépendance à une plateforme cloud ni à des secrets externes. L'objectif n'est pas de fusionner 25 produits hétérogènes : cela augmenterait fortement la surface d'attaque, le coût de maintenance et le risque d'incompatibilité, tout en dégradant le fonctionnement hors-ligne sur PC modeste.
+
+Les motifs retenus pour cette tranche sont :
+
+- **Asset operations / MES** : ordre de travail maintenance structuré, relation à l'équipement et au signal Andon, échéance, sécurité d'intervention, cause, travaux, coûts/arrêt et preuve de remise en service; suppression interdite pour préserver l'historique; une clôture exige des éléments vérifiables.
+- **Évaluation par preuves** : les signaux exposent les données qui les déclenchent, une action proposée et une réserve; l'algorithme de santé d'actif est clairement qualifié d'heuristique non prédictive.
+- **Andon / qualité** : les contre-mesures déjà présentes gardent le principe « pas de clôture sans preuve », mais le dépôt `PrimeFoldTools/Andon` lui-même est un outil d'assurance qualité pour agents de codage, non un logiciel d'Andon industriel.
+- **Analytique** : l'OEE global est maintenant pondéré par le nombre de relevés, plutôt que par la moyenne simple des moyennes par atelier. Le repère de 85 % est affiché comme indicatif, pas comme cible de conformité.
+- **Local-first** : pas d'agent autonome, de connecteur Power BI ou de service IA externe activé. Les décisions d'atelier restent humaines et les données clients/personnel/production ne sont pas envoyées à une plateforme tierce.
+
+## Matrice des 25 dépôts
+
+| Dépôt | Licence déclarée / état observé | Pertinence et décision ISSINDUST-SPI |
+|---|---|---|
+| [aiot-elearning-platform](https://github.com/huynhkhuanit/aiot-elearning-platform) | MIT | LMS, parcours personnalisés et suivi de progression. Bon modèle de conception pour une future gestion locale des habilitations et recyclages opérateurs; pas de plateforme IA/vidéo ajoutée à cette tranche. |
+| [IBM/AssetOpsBench](https://github.com/IBM/AssetOpsBench) | Apache-2.0 | Scénarios d'opérations d'actifs, maintenance et évaluation reproductible. Motif adapté : donnée observée → conclusion vérifiable → recommandation → mesure de performance. Le logiciel ne prétend pas exécuter le benchmark ni un agent prédictif. |
+| [ricefishtech/industry4.0-mes](https://github.com/ricefishtech/industry4.0-mes) | Aucune licence détectée dans les métadonnées; README indique projet non maintenu/supporté et renvoie vers un autre dépôt | Références MES seulement (ordres, atelier, qualité). Pas de copie de code; dépendances anciennes et licence non établie. |
+| [crbnos/carbon](https://github.com/crbnos/carbon) | API GitHub `NOASSERTION`; README affiche AGPL-3.0 | Architecture ERP/MRP/MES/QMS, lots et traçabilité très pertinente pour la feuille de route. Aucun code repris : clarifier l'avis de licence/obligations AGPL avant toute intégration ou distribution dérivée. Le schéma actuel ISSINDUST-SPI reste distinct. |
+| [PrimeFoldTools/Andon](https://github.com/PrimeFoldTools/Andon) | MIT | Le dépôt implémente des garde-fous de complétion pour agents de développement, pas un tableau Andon de production. Seul le principe métier général de contre-mesure durable et de vérification est pertinent. |
+| [jamesylgan/RoboAdvisor](https://github.com/jamesylgan/RoboAdvisor) | MIT | Conseiller en portefeuille de valeurs mobilières (projet ancien). Aucun conseil d'investissement ni portefeuille boursier ajouté à l'outil industriel algérien; les scénarios financiers déterministes déjà présents sont le bon périmètre. |
+| [microsoft/SandDance](https://github.com/microsoft/SandDance) | MIT | Exploration visuelle et analyses exploratoires. Les vues KPI existantes adoptent l'objectif de rendre les données lisibles; un explorateur multidimensionnel complet est une évolution séparée, après définition des tables de faits et mesures. |
+| [microsoft/powerbi-desktop-samples](https://github.com/microsoft/powerbi-desktop-samples) | MIT au dépôt; fichiers `.pbix`/exemples de données à examiner séparément | Références de mise en page et de modélisation, pas de fichier binaire ou jeu d'exemple incorporé. Les sorties CSV locales restent exportables pour une modélisation Power BI externe au logiciel. |
+| [microsoft/powerbi-modeling-mcp](https://github.com/microsoft/powerbi-modeling-mcp) | MIT | Serveur MCP de modélisation pour des agents/outils de développement Power BI; hors chemin critique du logiciel métier, pas démarré par l'application et aucun accès agent aux données de production. |
+| [microsoft/PowerBI-JavaScript](https://github.com/microsoft/PowerBI-JavaScript) | API GitHub `NOASSERTION`; README décrit un SDK d'intégration Power BI | L'intégration embarquée implique identité et configuration Power BI spécifiques, incompatibles avec le produit local hors-ligne sans exigences client explicites. Pas de jeton ni d'iframe distante ajoutés. |
+| [anthropics/skills](https://github.com/anthropics/skills) | Aucune licence SPDX détectée par l'API | Dépôt d'instructions pour agents, pas de fonctionnalité métier. Pas de copie de skills/instructions ni exécution de scripts téléchargés. |
+| [affaan-m/ECC](https://github.com/affaan-m/ECC) | MIT | Outils d'agent (mémoire, sécurité, skills, développement). Quelques principes de qualité logicielle sont reflétés par tests et validation; aucune infrastructure d'agent embarquée. |
+| [multica-ai/andrej-karpathy-skills](https://github.com/multica-ai/andrej-karpathy-skills) | Aucune licence détectée par l'API | Conseils d'utilisation d'agents de programmation; utile comme rappel de vérification des hypothèses, mais pas comme module produit ni contenu recopié. |
+| [langgenius/dify](https://github.com/langgenius/dify) | API GitHub `NOASSERTION`; composants et obligations à vérifier dans le dépôt | Plateforme de workflows/RAG/agents riche, mais trop lourde et orientée services pour l'installation locale actuelle. Aucun agent/RAG ne reçoit les données confidentielles de l'entreprise. Réévaluer seulement pour un projet de déploiement séparé, avec sécurité, licences et hébergement décidés. |
+| [mattpocock/skills](https://github.com/mattpocock/skills) | MIT | Skills pour agents développeurs, pas une capacité runtime. La revue, les tests et la réduction d'ambiguïté sont appliqués au processus de livraison, sans dépendance. |
+| [obra/superpowers](https://github.com/obra/superpowers) | MIT | Méthodologie d'assistance au développement. Ne remplace pas la gouvernance d'atelier, la validation métier ou les contrôles de sécurité d'ISSINDUST-SPI. |
+| [ign-gpao/api](https://github.com/ign-gpao/api) | Aucune licence détectée par l'API | Exemple d'API de GPAO et séparation client/service; pas de code recopié sans licence. Les routes FastAPI locales gardent le contrat actuel. |
+| [ign-gpao/client](https://github.com/ign-gpao/client) | Aucune licence détectée par l'API | Client de traitements/optimisation de ressources; pas directement adapté à la SPA locale. Aucune exécution batch externe ajoutée. |
+| [racembs/ERP_JavaEE](https://github.com/racembs/ERP_JavaEE) | Dépôt/README non récupéré dans l'audit, licence non vérifiée | Pas de réutilisation de code ni de conclusions fonctionnelles sans inspection du dépôt et de sa licence. |
+| [bekaddourelhadjali/GPAO](https://github.com/bekaddourelhadjali/GPAO) | Dépôt/README non récupéré dans l'audit, licence non vérifiée | Pas de réutilisation de code sans licence et revue de sécurité. La mention d'un ERP/GPAO seule ne suffit pas à établir sa qualité opérationnelle. |
+| [MarwenTlili/issatex](https://github.com/MarwenTlili/issatex) | MIT | Parcours GPAO textile devis/OF/expédition/facturation; inspiration de flux, mais modèle de textile non transposable sans adaptations aux gammes et contraintes du verre. Pas de code incorporé. |
+| [TRAORE-Ismael/GMAO_ERP](https://github.com/TRAORE-Ismael/GMAO_ERP) | Métadonnées GitHub sans licence SPDX; README affiche un badge MIT | Exemples Django de maintenance, rapports et ordres de fabrication. Licence à confirmer au niveau des fichiers avant copie; les champs/workflows maintenance sont réimplémentés proprement dans le registre local. |
+| [rust-lang/rust](https://github.com/rust-lang/rust) | Apache-2.0 avec éléments/licences tierces dans l'arbre | Compilateur/écosystème système, pas une fonction métier. Aucun remplacement backend Rust; le coût de migration serait sans bénéfice démontré pour ce produit. |
+| [tauri-apps/tauri](https://github.com/tauri-apps/tauri) | Projet sous double licence MIT/Apache-2.0 (à confirmer pour tout binaire distribué) | Candidat pour un emballage desktop natif à une phase ultérieure. Pas de shell natif ajouté maintenant : d'abord stabiliser parcours, sécurité, mises à jour, sauvegardes et installation sur les postes cibles. |
+| [morluto/rea](https://github.com/morluto/rea) | MIT | Outils d'inspection/rétro-ingénierie pour comprendre des applications. Ce n'est pas une fonction de gestion du verre; aucun outil d'inspection ou code cible ajouté à l'application. |
+
+## Feuille de route raisonnable
+
+1. **Fiabiliser la maintenance** : faire renseigner équipements, criticité, responsables, historique; piloter les OT et faire auditer les règles par les techniciens/HSE.
+2. **Compétences / formation** : relier les écarts de compétences à des actions de formation, preuves de qualification et dates de renouvellement, avec accès strictement réservé aux responsables habilités.
+3. **BI ouverte** : un export CSV agrégé à la demande (`GET /api/analytics/operations.csv?jours=90`) et son contrat sémantique sont désormais décrits dans `docs/BI_MODELE_SEMANTIQUE.md`. Aucun accès Power BI direct ni transfert cloud n'est configuré. Les métriques OEE et finance portent des limites explicites; réconcilier les chiffres avant usage décisionnel externe.
+4. **Analytique exploratoire** : ne développer une visualisation exploratoire qu'avec des jeux agrégés, une politique de confidentialité, des mesures et unités documentées.
+5. **Éventuelle IA** : d'abord évaluer hors production sur des scénarios anonymisés, mesurer précision/rappel et coût des faux négatifs, faire valider chaque règle et conserver validation humaine. Pas de diagnostic automatique de panne, de qualité produit ou de sécurité.
+6. **Préparation desktop** : évaluer Tauri sur des postes pilotes après définition d'une stratégie de mise à jour signée, chemin des données, sauvegarde/restauration, logs, contrôle d'accès et support.
+
+## Compatibilité réglementaire
+
+Ces inspirations ne constituent pas une preuve de conformité. Avant usage réel, faire valider les paramétrages fiscaux, sociaux, comptables, HSE, traçabilité produit, confidentialité et exigences sectorielles par les professionnels compétents en Algérie. Pour toute revendication ISO (y compris l'édition et les dates de transition), vérifier le texte officiel en vigueur et conduire l'analyse d'écart avec un responsable qualité compétent; ISSINDUST-SPI ne délivre aucune certification.
