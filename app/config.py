@@ -32,7 +32,7 @@ class Paths:
 
 
 class Config:
-    VERSION = "9.0.0"
+    VERSION = "9.1.0"
     CODENAME = "TAKT"
     PATHS = Paths()
     HOST = "127.0.0.1"

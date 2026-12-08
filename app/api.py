@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import os
 import sqlite3
 from datetime import date, datetime
@@ -61,6 +62,8 @@ def require(db: DB, request: Request, module: str | None = None, perm: str = "ca
 
 
 def sanitize(model: str, data: dict) -> dict:
+    """Whitelist des champs du registre + typage stricte (v9.1 : rejet explicite 400 des
+    valeurs non numériques, non finies (nan/inf) et des dates invalides — tests stress)."""
     fields = MODELS[model]["fields"]
     out = {}
     for name, spec in fields.items():
@@ -68,9 +71,72 @@ def sanitize(model: str, data: dict) -> dict:
             continue
         val = data[name]
         if spec["type"] == "number" and val not in (None, ""):
-            val = float(val)
+            try:
+                val = float(val)
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"Valeur numérique invalide pour « {name} » : {val!r}")
+            if not math.isfinite(val):
+                raise HTTPException(400, f"Valeur non finie (nan/infini) interdite pour « {name} »")
+        if spec["type"] == "date" and val not in (None, ""):
+            try:
+                datetime.fromisoformat(str(val))
+            except ValueError:
+                raise HTTPException(400, f"Date invalide pour « {name} » (format attendu AAAA-MM-JJ) : {val!r}")
         out[name] = val
     return out
+
+
+def _jours_fenetre(jours: int) -> int:
+    """Fenêtre d'analyse bornée : 1..3650 jours (rejet des valeurs non exploitables)."""
+    j = int(jours or 0)
+    if j < 1 or j > 3650:
+        raise HTTPException(400, "Paramètre « jours » invalide : fournir une valeur entre 1 et 3650.")
+    return j
+
+
+def _oee_garde(db: DB, model: str, item_id, data: dict) -> None:
+    """v9.1 : validation métier des relevés OEE À L'ÉCRITURE (create/update).
+    Auparavant, un relevé incohérent (arrêts > temps ouvert, pièces négatives) était
+    accepté silencieusement avec un OEE NULL — faussant les moyennes d'atelier."""
+    if model != "oee_logs":
+        return
+    keys = ("temps_ouvert_min", "temps_arret_min", "takt_theorique_min", "pieces_bonnes", "pieces_rebut")
+    cur = db.rows("SELECT * FROM oee_logs WHERE id=?", (str(item_id),)) if item_id else []
+    base = cur[0] if cur else {}
+    vals = [data.get(k, base.get(k)) for k in keys]
+    if any(v is None or v == "" for v in vals):
+        return  # saisie incomplète : le calcul auto sera tenté en _after_write
+    try:
+        MoteurOEE.from_log(*vals)
+    except ValueError as e:
+        raise HTTPException(400, f"Relevé OEE refusé : {e}")
+
+
+def _energy_garde(model: str, data: dict) -> None:
+    """v9.1 : relevés d'énergie négatifs refusés à l'écriture (kwh/gaz/m² ≥ 0) —
+    une consommation négative fausse l'intensité carbone et le bilan Industrie 5.0."""
+    if model != "energy_readings":
+        return
+    for k in ("kwh", "m2_produits", "gaz_m3"):
+        v = data.get(k)
+        if v is not None and v != "" and float(v) < 0:
+            raise HTTPException(400, f"Relevé d'énergie refusé : « {k} » doit être positif ou nul.")
+
+
+def _delete_garde(db: DB, model: str, item_id: str) -> None:
+    """v9.1 : intégrité comptable & preuve ISO — refus de suppression :
+    • d'une facture déjà comptabilisée (utiliser le statut ANNULÉE, traçabilité §8.7) ;
+    • d'une contre-mesure rattachée à une non-conformité close (preuve d'action)."""
+    if model == "factures":
+        n = db.scalar("SELECT COUNT(*) FROM journal_entries WHERE ref_type='facture' AND ref_id=?", (item_id,))
+        if n:
+            raise HTTPException(409, "Facture comptabilisée : suppression interdite (traçabilité ISO 9001 §8.7). Passez son statut à ANNULÉE.")
+    if model == "countermeasures" and item_id:
+        rows = db.rows("SELECT ref_origine FROM countermeasures WHERE id=?", (item_id,))
+        if rows:
+            nc = db.rows("SELECT statut, resultat FROM quality_controls WHERE id=?", (str(rows[0]["ref_origine"]),))
+            if nc and nc[0]["statut"] == "CLOS" and nc[0]["resultat"] == "NON_CONFORME":
+                raise HTTPException(409, "Contre-mesure rattachée à une non-conformité close : suppression interdite (preuve d'action).")
 
 
 # ---------- auth ----------
@@ -223,19 +289,24 @@ def finance_tornado(payload: dict, request: Request):
     require(db, request, "finance")
     ca = payload.get("ca")
     if ca is not None:
-        ca = float(ca)
+        try:
+            ca = float(ca)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "CA numérique attendu.")
         if ca <= 0:
             raise HTTPException(400, "Le CA doit être strictement positif.")
     if not ca:
         row = db.rows("SELECT ca_ht FROM plan_financier ORDER BY annee LIMIT 1")
         ca = float(row[0]["ca_ht"]) if row else 0
+    tm = payload.get("taux_marge_pct")
+    tm = 25 if tm is None else tm
+    cf = payload.get("charges_fixes")
+    cf = 60000 * 12 if cf is None else cf
     try:
-        facteurs = MoteurSensibilite.tornado(ca, payload.get("taux_marge_pct", 25),
-                                             payload.get("charges_fixes", 60000 * 12),
-                                             payload.get("variations"))
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    return {"ca": ca, "resultat_base": round(ca * payload.get("taux_marge_pct", 25) / 100 - payload.get("charges_fixes", 720000), 2),
+        facteurs = MoteurSensibilite.tornado(ca, tm, cf, payload.get("variations"))
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, f"Paramètres Tornado invalides : {e}")
+    return {"ca": ca, "resultat_base": round(ca * tm / 100 - cf, 2),
             "facteurs": facteurs}
 
 
@@ -273,8 +344,11 @@ def dashboard(request: Request):
 def compute_cutting(payload: dict, request: Request):
     db: DB = request.app.state.db
     require(db, request, "production")
-    return MoteurVerre.plan_stats(payload["largeur_feuille_mm"], payload["hauteur_feuille_mm"],
-                                  payload["pieces"], payload.get("cout_m2", 0), payload.get("marge_pct", 35))
+    try:
+        return MoteurVerre.plan_stats(payload.get("largeur_feuille_mm", 0), payload.get("hauteur_feuille_mm", 0),
+                                      payload.get("pieces") or [], payload.get("cout_m2", 0), payload.get("marge_pct", 35))
+    except (ValueError, TypeError, KeyError) as e:
+        raise HTTPException(400, f"Plan de découpe invalide : {e}")
 
 
 @router.post("/compute/equipment-score")
@@ -288,7 +362,18 @@ def compute_equipment_score(payload: dict, request: Request):
 def compute_batna(payload: dict, request: Request):
     db: DB = request.app.state.db
     require(db, request, "achats")
-    s = MoteurBATNA.score(**{k: payload.get(k, 3) for k in MoteurBATNA.WEIGHTS})
+    # v9.1 : rejet explicite des valeurs nulles/non numériques/hors échelle (0..5)
+    critères = {}
+    for k in MoteurBATNA.WEIGHTS:
+        v = payload.get(k, 3)
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            raise HTTPException(400, f"Critère BATNA « {k} » : valeur numérique attendue (échelle 0-5).")
+        if not (0 <= v <= 5):
+            raise HTTPException(400, f"Critère BATNA « {k} » : {v} hors échelle (0-5).")
+        critères[k] = v
+    s = MoteurBATNA.score(**critères)
     return {"score": s, "decision": MoteurBATNA.decision(s)}
 
 
@@ -313,9 +398,16 @@ def compute_abc(request: Request):
 def compute_montecarlo(payload: dict, request: Request):
     db: DB = request.app.state.db
     require(db, request, "finance")
+    # v9.1 : bornage des itérations (protection mémoire/proc — la machine cible est un HP 340 G1)
+    try:
+        it = int(payload.get("iterations", 2000) or 2000)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "« iterations » doit être un entier.")
+    if not (100 <= it <= 500_000):
+        raise HTTPException(400, "« iterations » doit être compris entre 100 et 500 000.")
     try:
         res = run_monte_carlo(payload.get("ca_base", 0), payload.get("marge_pct", 25),
-                              payload.get("resultat_net_base", 0), payload.get("iterations", 2000))
+                              payload.get("resultat_net_base", 0), it)
     except ValueError as e:
         raise HTTPException(400, str(e))
     if res is None:
@@ -357,6 +449,7 @@ def mes_oee(request: Request, jours: int = 30):
     """OEE/TRS par atelier + tendance globale (définition standard Dispo × Perf × Qual)."""
     db: DB = request.app.state.db
     require(db, request, "production")
+    jours = _jours_fenetre(jours)
     par_atelier = db.rows(
         "SELECT atelier, COUNT(*) n_releves, AVG(dispo_pct) dispo, AVG(perf_pct) perf, AVG(qual_pct) qual, AVG(oee_pct) oee "
         "FROM oee_logs WHERE date_releve >= date('now', ?) GROUP BY atelier ORDER BY atelier", (f"-{int(jours)} days",))
@@ -381,7 +474,16 @@ def mes_assets(request: Request):
     out = []
     for e in equipements:
         mnts = db.rows("SELECT type_operation, duree_arret_heures, date_operation FROM maintenances_equipements WHERE equipement_id=? ORDER BY date_operation", (e["id"],))
-        correctives = [m for m in mnts if m["type_operation"] == "CORRECTIVE"]
+        correctives = []
+        for m in mnts:
+            if m["type_operation"] != "CORRECTIVE":
+                continue
+            # v9.1 : dates invalides/legacy ignorées au lieu de faire planter /mes/assets
+            try:
+                datetime.fromisoformat(str(m["date_operation"]))
+            except (TypeError, ValueError):
+                continue
+            correctives.append(m)
         nb = len(correctives)
         mttr = round(sum(float(m["duree_arret_heures"] or 0) for m in correctives) / nb, 1) if nb else 0.0
         mtbf = 0.0
@@ -401,15 +503,20 @@ def i5_carbon(request: Request, jours: int = 90):
     dans Administration → Paramètres (clé facteur_co2_kg_kwh)."""
     db: DB = request.app.state.db
     require(db, request, "i5")
+    jours = _jours_fenetre(jours)
     facteur = float(db.scalar("SELECT value FROM settings WHERE key='facteur_co2_kg_kwh'") or 0.5)
     rows = db.rows(
         "SELECT atelier, SUM(kwh) kwh, SUM(m2_produits) m2, SUM(gaz_m3) gaz FROM energy_readings "
         "WHERE date_releve >= date('now', ?) GROUP BY atelier ORDER BY atelier", (f"-{int(jours)} days",))
     out = []
     for r in rows:
-        co2 = MoteurCarbone.emissions(r["kwh"] or 0, facteur, r["gaz"] or 0)
-        intensite = round(co2["co2_total_kg"] / r["m2"], 3) if r["m2"] else None
-        out.append({"atelier": r["atelier"], "kwh": round(r["kwh"] or 0, 1), "m2": round(r["m2"] or 0, 2),
+        # v9.1 : bornage défensif (des données legacy négatives ne doivent pas faire planter le module)
+        kwh = max(0.0, float(r["kwh"] or 0))
+        gaz = max(0.0, float(r["gaz"] or 0))
+        m2 = max(0.0, float(r["m2"] or 0))
+        co2 = MoteurCarbone.emissions(kwh, max(0.0, facteur), gaz)
+        intensite = round(co2["co2_total_kg"] / m2, 3) if m2 else None
+        out.append({"atelier": r["atelier"], "kwh": round(kwh, 1), "m2": round(m2, 2),
                     **co2, "co2_par_m2_kg": intensite})
     total_co2 = sum(o["co2_total_kg"] for o in out)
     total_m2 = sum(o["m2"] for o in out)
@@ -461,7 +568,15 @@ def export_csv(model: str, request: Request):
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=list(rows[0].keys()))
     w.writeheader()
-    w.writerows(rows)
+    # v9.1 : neutralisation de l'injection de formules CSV (OWASPS) — une cellule
+    # texte commençant par = + @ ou tab est préfixée d'une apostrophe.
+    def _safe_cell(v):
+        if isinstance(v, str) and v[:1] in ("=", "+", "@", "\t"):
+            return "'" + v
+        if isinstance(v, str) and v[:1] == "-" and len(v) > 1 and not v[1].isdigit() and v[1] != ".":
+            return "'" + v
+        return v
+    w.writerows([{k: _safe_cell(v) for k, v in r.items()} for r in rows])
     out = os.path.join(Config.PATHS.export_dir, f"{model}_{date.today().isoformat()}.csv")
     with open(out, "w", newline="", encoding="utf-8-sig") as f:
         f.write(buf.getvalue())
@@ -672,24 +787,34 @@ def create_item(model: str, payload: dict, request: Request):
     for fname, fspec in spec["fields"].items():
         if fname not in data and fspec.get("default") is not None and fspec["type"] != "password":
             data[fname] = fspec["default"]
+    # v9.1 : identifiant candidat calculé AVANT les gardes (validation OEE en création)
+    item_id = payload.get("id") or ("" if model == "utilisateurs" else db.next_num(spec["naming"], model))
+    _oee_garde(db, model, item_id, data)
+    _energy_garde(model, data)
     _nc_close_garde(db, model, payload.get("id") or "", data)
-    missing = [f for f, s in spec["fields"].items() if s["required"] and not data.get(f)]
+    # v9.1 : 0 est une valeur valide (pièces_bonnes=0, kwh=0…) — seuls None/chaîne vide manquent
+    missing = [f for f, s in spec["fields"].items()
+               if s["required"] and (data.get(f) is None or (isinstance(data.get(f), str) and not data.get(f).strip()))]
     if missing:
         raise HTTPException(400, f"Champs obligatoires manquants: {', '.join(missing)}")
     if model == "utilisateurs":
+        if data.get("role") and data["role"] not in Config.ROLES:
+            raise HTTPException(400, f"Rôle invalide : {data['role']}. Rôles admis : {', '.join(Config.ROLES)}.")
         pwd = payload.get("password") or ""
         err = Security.policy_error(pwd, str(data.get("username") or ""))
         if err:
             raise HTTPException(400, err)
         data["password_hash"] = Security.hash_password(pwd)
-    if model == "utilisateurs":
-        cols = list(data.keys())
-        db.execute(f"INSERT INTO {model} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", tuple(data.values()))
-        item_id = db.scalar("SELECT last_insert_rowid()")
-    else:
-        item_id = payload.get("id") or db.next_num(spec["naming"], model)
-        cols = list(data.keys())
-        db.execute(f"INSERT INTO {model} (id, {', '.join(cols)}) VALUES (?{', ?' * len(cols)})", (item_id, *data.values()))
+    try:
+        if model == "utilisateurs":
+            cols = list(data.keys())
+            db.execute(f"INSERT INTO {model} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", tuple(data.values()))
+            item_id = db.scalar("SELECT last_insert_rowid()")
+        else:
+            cols = list(data.keys())
+            db.execute(f"INSERT INTO {model} (id, {', '.join(cols)}) VALUES (?{', ?' * len(cols)})", (item_id, *data.values()))
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, f"Identifiant déjà existant : {item_id}")
     db.log(user["username"], "CREATE", model, str(item_id))
     _after_write(db, model, str(item_id), data, user)
     return {"id": item_id}
@@ -707,8 +832,12 @@ def update_item(model: str, item_id: str, payload: dict, request: Request):
     if spec.get("read_only"):
         raise HTTPException(403, "Modèle en lecture seule")
     data = sanitize(model, payload)
+    _oee_garde(db, model, item_id, data)
+    _energy_garde(model, data)
     _nc_close_garde(db, model, item_id, data)
     if model == "utilisateurs":
+        if data.get("role") and data["role"] not in Config.ROLES:
+            raise HTTPException(400, f"Rôle invalide : {data['role']}. Rôles admis : {', '.join(Config.ROLES)}.")
         if payload.get("password"):
             err = Security.policy_error(payload["password"])
             if err:
@@ -735,6 +864,7 @@ def delete_item(model: str, item_id: str, request: Request):
     user = require(db, request, spec["module"], "can_delete")
     if spec.get("read_only"):
         raise HTTPException(403, "Modèle en lecture seule")
+    _delete_garde(db, model, str(item_id))
     lines = spec.get("lines")
     if lines:
         db.execute(f"DELETE FROM {lines['table']} WHERE {lines['fk']}=?", (item_id,))
@@ -754,14 +884,33 @@ def set_lines(model: str, item_id: str, payload: dict, request: Request):
     lines = payload.get("lines") or []
     lines_spec = MODELS[model]["lines"]
     fk = lines_spec["fk"]
+    # v9.1 : validation stricte des lignes (types numériques, quantités/prix ≥ 0,
+    # remise 0-100 %, taux TVA 0-1) — avant toute écriture, aucun état partiel.
+    clean = []
+    for l in lines:
+        try:
+            q = float(l.get("quantite", 0) or 0)
+            pu = float(l.get("prix_unitaire", 0) or 0)
+            rp = float(l.get("remise_pct", 0) or 0)
+            tv = float(l.get("tva_taux", 0.19) or 0)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Ligne invalide : quantité, prix unitaire, remise et taux TVA doivent être numériques.")
+        if not (math.isfinite(q) and math.isfinite(pu) and math.isfinite(rp) and math.isfinite(tv)):
+            raise HTTPException(400, "Ligne invalide : valeurs non finies (nan/infini) interdites.")
+        if q < 0 or pu < 0:
+            raise HTTPException(400, "Ligne invalide : quantités et prix unitaires négatifs interdits.")
+        if not (0 <= rp <= 100):
+            raise HTTPException(400, "Ligne invalide : la remise doit être comprise entre 0 et 100 %.")
+        if not (0 <= tv <= 1):
+            raise HTTPException(400, "Ligne invalide : le taux de TVA doit être un taux décimal (ex. 0.19 ou 0.09).")
+        clean.append({"designation": l.get("designation", ""), "q": q, "pu": pu, "rp": rp, "tv": tv})
     db.execute(f"DELETE FROM {lines_spec['table']} WHERE {fk}=?", (item_id,))
     totals = MoteurFinancier.totaux_document(lines)
-    for l in lines:
+    for l in clean:
         db.execute(
             f"INSERT INTO {lines_spec['table']} ({fk}, designation, quantite, prix_unitaire, remise_pct, tva_taux, total_ht) VALUES (?,?,?,?,?,?,?)",
-            (item_id, l.get("designation", ""), float(l.get("quantite", 0) or 0), float(l.get("prix_unitaire", 0) or 0),
-             float(l.get("remise_pct", 0) or 0), float(l.get("tva_taux", 0.19) or 0),
-             MoteurFinancier.ligne_ht(l.get("quantite", 0), l.get("prix_unitaire", 0), l.get("remise_pct", 0))))
+            (item_id, l["designation"], l["q"], l["pu"], l["rp"], l["tv"],
+             MoteurFinancier.ligne_ht(l["q"], l["pu"], l["rp"])))
     db.execute(f"UPDATE {model} SET montant_ht=?, montant_tva=?, montant_ttc=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
                (totals["montant_ht"], totals["montant_tva"], totals["montant_ttc"], item_id))
     db.log(user["username"], "LINES", model, item_id, f"{len(lines)} lignes")

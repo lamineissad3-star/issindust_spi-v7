@@ -149,7 +149,14 @@ class MoteurVerre:
     def plan_stats(largeur_feuille_mm: float, hauteur_feuille_mm: float, pieces: list[dict], cout_m2: float = 0, marge_pct: float = 35) -> dict:
         surface_feuille = MoteurVerre.surface_m2(largeur_feuille_mm, hauteur_feuille_mm)
         if surface_feuille <= 0:
-            raise ValueError("Dimensions de feuille invalides.")
+            raise ValueError("Dimensions de feuille invalides (largeur et hauteur strictement positives).")
+        for p in pieces:
+            try:
+                lp, hp, q = float(p.get("largeur", 0) or 0), float(p.get("hauteur", 0) or 0), int(p.get("quantite", 1) or 1)
+            except (TypeError, ValueError):
+                raise ValueError("Pièce invalide : dimensions numériques attendues (mm) et quantité entière.")
+            if lp <= 0 or hp <= 0 or q < 1:
+                raise ValueError("Pièce invalide : dimensions strictement positives et quantité ≥ 1.")
         surface_utile = sum(MoteurVerre.surface_m2(p["largeur"], p["hauteur"], int(p.get("quantite", 1))) for p in pieces)
         nb_feuilles = max(1, int(math.ceil(surface_utile / surface_feuille)))
         surface_dispo = surface_feuille * nb_feuilles
@@ -321,6 +328,8 @@ class MoteurOEE:
             raise ValueError("Les arrêts doivent être compris entre 0 et le temps ouvert.")
         if takt <= 0:
             raise ValueError("Le takt théorique doit être positif.")
+        if pb < 0 or pr < 0:
+            raise ValueError("Les pièces (bonnes et rebut) doivent être positives ou nulles.")
         produites = pb + pr
         dispo = (to - ta) / to
         tf = to - ta
