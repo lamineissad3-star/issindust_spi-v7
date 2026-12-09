@@ -2,6 +2,60 @@
 
 Format : Keep a Changelog (conventions usuelles). Versionnement sémantique.
 
+## [9.5.0] — TAKT (renommage des services, documents commerciaux, pipeline & GDS)
+
+### Renommage des modules (7)
+- Command Center → **Direction Générale** (correction grammaticale : « Générale » au féminin, conformément à « direction générale »).
+- Ventes → **Service Commercial** ; Achats → **Service Approvisionnements** ; Stocks → **Service GDS** (Gestion Des Stocks) ;
+  Production Verre → **Service Opérations Méthodes Production** ; Équipements → **Service Gestion d'Actifs** ;
+  Qualité et HSE → **Service MQHSE** (Management Qualité Hygiène Sécurité Environnement).
+
+### Ajouté — documents commerciaux (6 nouveaux modèles, séries BR/BL/PF/BV/OPP/DA)
+- **Bon de réception** (`bons_reception`, achats) : lignes avec quantités commandée/reçue/acceptée/refusée + motif d'écart
+  (pattern `Faneva01/gestion_achats` : Reception/LigneReception — conception propre, aucun code copié).
+  Statut CONFORME / CONFORME AVEC ÉCARTS → **entrée de stock des quantités ACCEPTÉES**, idempotente
+  (1 mouvement par ligne, référence `BR:{bon}:{ligne}`).
+- **Bon de livraison** (`bons_livraison`, ventes) : statut LIVRÉE → **sortie de stock des quantités livrées**, idempotente
+  (`BL:{bon}:{ligne}`), avec **garde anti-stock négatif (409)** à la validation.
+- **Bon de versement** (`bons_versement`, finance) : à l'état VERSÉ/COMPTABILISÉ, **recalcul intégral et idempotent**
+  du `montant_paye` de la facture (BV + paiements), bascule PAYÉE / PARTIELLEMENT_PAYÉE, redescend si un versement
+  est supprimé, ne touche jamais une facture ANNULÉE.
+- **Facture pro-format** (`factures_proforma`, ventes) : lignes tarifées standard + totaux HT/TVA/TTC automatiques.
+- **Facture** (existante) : **impression professionnelle** ajoutée (voir ci-dessous).
+- **Opportunités** (`opportunites`, ventes) : pipeline avec probabilité bornée 0-100 % (garde 400),
+  étapes PROSPECT→PERDU (pattern `Mahith0534/Prospect_Pulse` : priorisation par propension).
+- **Demandes d'achat** (`demandes_achat`, achats) : DA dématérialisées, urgence NORMALE/HAUTE/CRITIQUE, énumères stricts.
+
+### Ajouté — pilotage
+- `GET /api/ventes/pipeline` : nb, montant total et **montant pondéré** (Σ montant × probabilité/100), ventilation par étape.
+- `GET /api/stocks/indicateurs` : valeur du stock, articles sous minimum (liste), sorties en valeur sur fenêtre
+  bornée 1..3650 j, rotation annualisée, couverture moyenne en jours.
+- Vues frontend **« Pipeline commercial »** (Service Commercial) et **« Indicateurs GDS »** (Service GDS),
+  avec entrées de navigation et palette Ctrl+K.
+
+### Ajouté — impression des documents
+- Bouton 🖨 sur les 7 modèles documentaires (devis, commandes, factures, factures pro-format, bons réception,
+  bons livraison, bons versement) : document imprimable A4 avec logo, fiche entreprise (NIF/NIS/NRC/AI/RIB depuis
+  `Config.ENTREPRISE` exposée par `/api/me`), parties, lignes, totaux, zones de signature, pied **ISO 9001:2026**.
+- CSS `@media print` dédié (seul le document s'imprime) + zone `#print-area`.
+
+### Technique
+- `set_lines` étendu : lignes **non tarifées** (`cols`/`num` déclarés dans le registre) avec validation
+  (numériques finis ≥ 0, article existant, remplacement transactionnel). Ancien chemin devis/commandes/factures inchangé.
+- `/api/me` expose désormais `entreprise` (impression + affichage).
+- Version pinnée du test expert rendue dynamique (`Config.VERSION`).
+
+### Sources des patterns (honnêteté)
+- Patterns réellement exploités : `Faneva01/gestion_achats` (cycle réception), `MouadHallaffou/SupplyChainXApplication`
+  (livraison), `Mahith0534/Prospect_Pulse` (pipeline pondéré), `Dami-4-21/bthere-sales-intelligence` (orientations).
+- Dépôts explorés sans schéma transposable exploitable : gpt4all, leo, claude-skills, GestionPharmacie,
+  gestion-achat (mkyanis2021-web), TEAM-462 (config Laravel), awesome-supply-chain (annuaire de liens).
+
+### Vérification
+- `tests/test_v950_documents.py` : 13/13 PASS (BR entrée stock + idempotence, BL sortie + garde 409, BV recalcul
+  et descente, PF totaux, pipeline pondéré, DA, indicateurs GDS, renommage).
+- Suite experte `tests/test_ultra_operational.py` : 26/26 PASS. Smoke serveur réel : 10/10 PASS.
+
 ## [9.4.0] — TAKT (maintenance orientée preuves et audit des inspirations)
 
 ### Ajouté / amélioré

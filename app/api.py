@@ -228,6 +228,60 @@ def _training_action_close_garde(db: DB, model: str, item_id: str, data: dict) -
         raise HTTPException(400, "Clôture refusée : saisir le résultat de l'évaluation humaine.")
 
 
+def _bl_stock_garde(db: DB, model: str, item_id, data: dict) -> None:
+    """v9.5.0 : un bon de livraison ne peut pas être marqué LIVRÉE si le stock disponible
+    ne couvre pas les quantités à livrer (mêmes lignes déjà tracées exceptées)."""
+    if model != "bons_livraison" or data.get("statut") != "LIVRÉE" or not item_id:
+        return
+    lines = db.rows("SELECT * FROM bon_livraison_lines WHERE bon_livraison_id=?", (str(item_id),))
+    for l in lines:
+        art, qty = l["article_id"], float(l["quantite_livree"] or 0)
+        if not art or qty <= 0:
+            continue
+        ref = f"BL:{item_id}:{l['id']}"
+        if db.scalar("SELECT COUNT(*) FROM mouvements_stock WHERE reference=?", (ref,)):
+            continue
+        avail = float(db.scalar("SELECT COALESCE(stock_actuel,0) FROM articles WHERE id=?", (art,)) or 0)
+        if qty > avail:
+            raise HTTPException(409, f"Livraison refusée : stock insuffisant pour « {art} » (disponible {avail:g}, demandé {qty:g}).")
+
+
+def _recompute_facture_paye(db: DB, facture_id) -> None:
+    """v9.5.0 : montant payé d'une facture = somme des bons de versement VERSÉ/COMPTABILISÉ
+    + paiements enregistrés. Recalcul intégral à chaque écriture => idempotent par nature.
+    Le statut bascule vers PAYÉE / PARTIELLEMENT_PAYÉE sans jamais écraser ANNULÉE."""
+    if not facture_id:
+        return
+    facture_id = str(facture_id)
+    bv = float(db.scalar("SELECT COALESCE(SUM(montant),0) FROM bons_versement WHERE facture_id=? AND statut IN ('VERSÉ','COMPTABILISÉ')", (facture_id,)) or 0)
+    pa = float(db.scalar("SELECT COALESCE(SUM(montant),0) FROM paiements WHERE facture_id=?", (facture_id,)) or 0)
+    total = round(bv + pa, 2)
+    db.execute("UPDATE factures SET montant_paye=? WHERE id=?", (total, facture_id))
+    row = db.rows("SELECT statut, montant_ttc FROM factures WHERE id=?", (facture_id,))
+    if not row:
+        return
+    statut, ttc = row[0]["statut"], float(row[0]["montant_ttc"] or 0)
+    if statut == "ANNULÉE":
+        return
+    if ttc > 0 and total >= ttc and statut != "PAYÉE":
+        db.execute("UPDATE factures SET statut='PAYÉE' WHERE id=?", (facture_id,))
+    elif 0 < total < ttc and statut in ("BROUILLON", "ÉMISE", "EN_RETARD", "PAYÉE"):
+        # un versement supprimé fait redescendre PAYÉE vers PARTIELLEMENT_PAYÉE
+        db.execute("UPDATE factures SET statut='PARTIELLEMENT_PAYÉE' WHERE id=?", (facture_id,))
+
+
+def _opportunite_garde(db: DB, model: str, data: dict) -> None:
+    """v9.5.0 : probabilité bornée 0-100 % et montant estimé >= 0 (pipeline pondéré fiable)."""
+    if model != "opportunites":
+        return
+    prob = data.get("probabilite_pct")
+    if prob is not None and prob != "" and not (0 <= float(prob) <= 100):
+        raise HTTPException(400, "Opportunité : la probabilité doit être comprise entre 0 et 100 %.")
+    montant = data.get("montant_estime")
+    if montant is not None and montant != "" and float(montant) < 0:
+        raise HTTPException(400, "Opportunité : le montant estimé doit être positif ou nul.")
+
+
 def _delete_garde(db: DB, model: str, item_id: str) -> None:
     """Préserve la traçabilité comptable, stock et maintenance."""
     if model == "maintenance_work_orders":
@@ -292,7 +346,8 @@ def me(request: Request):
     user = require(db, request, allow_locked=True)
     perms = db.rows("SELECT module, can_view, can_create, can_edit, can_delete FROM user_permissions WHERE username=?", (user["username"],))
     settings = {r["key"]: r["value"] for r in db.rows("SELECT key, value FROM settings")}
-    return {"user": user, "permissions": perms, "settings": settings, "version": Config.VERSION, "codename": Config.CODENAME}
+    return {"user": user, "permissions": perms, "settings": settings, "entreprise": Config.ENTREPRISE,
+            "version": Config.VERSION, "codename": Config.CODENAME}
 
 
 @router.post("/auth/change-password")
@@ -1178,6 +1233,50 @@ def import_legacy(request: Request):
     return {"imported": imported, "source": src}
 # ---------- generic CRUD ----------
 
+# ---------- v9.5.0 : pilotage commercial & GDS ----------
+
+@router.get("/ventes/pipeline")
+def ventes_pipeline(request: Request):
+    """Pipeline commercial : montant total et montant PONDÉRÉ (Σ montant × probabilité/100,
+    pattern Prospect_Pulse — priorisation par propension)."""
+    db: DB = request.app.state.db
+    require(db, request, "ventes", "can_view")
+    par_etape = db.rows(
+        "SELECT etape, COUNT(*) AS nb, COALESCE(SUM(montant_estime),0) AS montant_total, "
+        "COALESCE(SUM(montant_estime * probabilite_pct / 100.0),0) AS montant_pondere "
+        "FROM opportunites GROUP BY etape ORDER BY montant_pondere DESC")
+    tot = db.rows("SELECT COUNT(*) AS nb, COALESCE(SUM(montant_estime),0) AS montant_total, "
+                  "COALESCE(SUM(montant_estime * probabilite_pct / 100.0),0) AS montant_pondere FROM opportunites")[0]
+    return {"nb_opportunites": int(tot["nb"]), "montant_total": float(tot["montant_total"]),
+            "montant_pondere": float(tot["montant_pondere"]), "par_etape": par_etape}
+
+
+@router.get("/stocks/indicateurs")
+def stocks_indicateurs(request: Request, jours: int = 90):
+    """Indicateurs GDS : valeur du stock, articles sous minimum, sorties en valeur sur la
+    fenêtre (1..3650 j), rotation annualisée, couverture moyenne en jours."""
+    db: DB = request.app.state.db
+    require(db, request, "stocks", "can_view")
+    j = _jours_fenetre(jours)
+    articles = db.rows("SELECT id, designation, unite, stock_actuel, stock_min, prix_achat FROM articles WHERE COALESCE(actif,1)=1")
+    valeur_stock = sum(float(a["stock_actuel"] or 0) * float(a["prix_achat"] or 0) for a in articles)
+    sous_min = [{"id": a["id"], "designation": a["designation"], "stock_actuel": float(a["stock_actuel"] or 0),
+                 "stock_min": float(a["stock_min"] or 0)}
+                for a in articles if float(a["stock_actuel"] or 0) < float(a["stock_min"] or 0)]
+    sorts = db.rows(
+        "SELECT COALESCE(SUM(m.quantite * COALESCE(a.prix_achat,0)),0) AS v, COALESCE(SUM(m.quantite),0) AS q "
+        "FROM mouvements_stock m JOIN articles a ON a.id=m.article_id "
+        "WHERE m.type_mouvement='SORTIE' AND m.created_at >= date('now', ?)", (f"-{j} days",))
+    sorties_valeur, sorties_qte = float(sorts[0]["v"]), float(sorts[0]["q"])
+    rotation = (sorties_valeur / valeur_stock * (365.0 / j) * 100) if valeur_stock > 0 else None
+    conso_jour = sorties_qte / j
+    couverture = (sum(float(a["stock_actuel"] or 0) for a in articles) / conso_jour) if conso_jour > 0 else None
+    return {"jours": j, "nb_articles_actifs": len(articles), "valeur_stock": valeur_stock,
+            "articles_sous_min": sous_min, "nb_sous_min": len(sous_min),
+            "sorties_valeur": sorties_valeur, "sorties_quantite": sorties_qte,
+            "rotation_annualisee_pct": rotation, "couverture_jours": couverture}
+
+
 @router.get("/{model}")
 def list_model(model: str, request: Request, q: str = "", limit: int = 200, offset: int = 0, order_by: str = "id"):
     db: DB = request.app.state.db
@@ -1311,6 +1410,47 @@ def _after_write(db: DB, model: str, item_id: str, data: dict, user: dict) -> No
                 pass
     if model == "andon_signals" and data.get("statut") == "RESOLU":
         db.execute("UPDATE andon_signals SET date_resolution=COALESCE(date_resolution, date('now')) WHERE id=?", (item_id,))
+    # ---------- v9.5.0 : documents commerciaux ----------
+    if model == "bons_reception":
+        # BR CONFORME / CONFORME AVEC ÉCARTS => entrée de stock des quantités ACCEPTÉES
+        # (pattern gestion_achats : seules les quantités acceptées entrent au stock).
+        # Idempotence : un mouvement par ligne, réf. « BR:{bon}:{ligne} ».
+        statut = data.get("statut") or db.scalar("SELECT statut FROM bons_reception WHERE id=?", (item_id,))
+        if statut in ("CONFORME", "CONFORME AVEC ÉCARTS"):
+            lines = db.rows("SELECT * FROM bon_reception_lines WHERE bon_reception_id=?", (item_id,))
+            for l in lines:
+                art, qty = l["article_id"], float(l["quantite_acceptee"] or 0)
+                if not art or qty <= 0:
+                    continue
+                ref = f"BR:{item_id}:{l['id']}"
+                if db.scalar("SELECT COUNT(*) FROM mouvements_stock WHERE reference=?", (ref,)):
+                    continue
+                db.execute("INSERT INTO mouvements_stock (id, article_id, type_mouvement, quantite, reference, observations) VALUES (?,?,?,?,?,?)",
+                           (db.next_num("MVT", "mouvements_stock"), art, "ENTRÉE", qty, ref,
+                            f"Réception {item_id} — ligne {l['id']}"))
+                db.execute("UPDATE articles SET stock_actuel=COALESCE(stock_actuel,0)+? WHERE id=?", (qty, art))
+    if model == "bons_livraison":
+        # BL LIVRÉE => sortie de stock des quantités LIVRÉES (idempotence réf. « BL:{bon}:{ligne} »).
+        statut = data.get("statut") or db.scalar("SELECT statut FROM bons_livraison WHERE id=?", (item_id,))
+        if statut == "LIVRÉE":
+            lines = db.rows("SELECT * FROM bon_livraison_lines WHERE bon_livraison_id=?", (item_id,))
+            for l in lines:
+                art, qty = l["article_id"], float(l["quantite_livree"] or 0)
+                if not art or qty <= 0:
+                    continue
+                ref = f"BL:{item_id}:{l['id']}"
+                if db.scalar("SELECT COUNT(*) FROM mouvements_stock WHERE reference=?", (ref,)):
+                    continue
+                db.execute("INSERT INTO mouvements_stock (id, article_id, type_mouvement, quantite, reference, observations) VALUES (?,?,?,?,?,?)",
+                           (db.next_num("MVT", "mouvements_stock"), art, "SORTIE", qty, ref,
+                            f"Livraison {item_id} — ligne {l['id']}"))
+                db.execute("UPDATE articles SET stock_actuel=COALESCE(stock_actuel,0)-? WHERE id=?", (qty, art))
+    if model == "bons_versement":
+        # BV => recalcul intégral du montant payé de la facture (BV VERSÉ + paiements).
+        # facture_id relu en base si le PATCH ne porte que sur le statut.
+        fid = data.get("facture_id") or db.scalar("SELECT facture_id FROM bons_versement WHERE id=?", (item_id,))
+        if fid:
+            _recompute_facture_paye(db, fid)
 
 
 @router.post("/{model}")
@@ -1336,6 +1476,8 @@ def create_item(model: str, payload: dict, request: Request):
     item_id = payload.get("id") or ("" if model == "utilisateurs" else db.next_num(spec["naming"], model))
     _oee_garde(db, model, item_id, data)
     _energy_garde(model, data)
+    _opportunite_garde(db, model, data)
+    _bl_stock_garde(db, model, item_id, data)
     _nc_close_garde(db, model, str(item_id), data)
     _maintenance_order_close_garde(db, model, str(item_id), data)
     _training_action_close_garde(db, model, str(item_id), data)
@@ -1387,6 +1529,8 @@ def update_item(model: str, item_id: str, payload: dict, request: Request):
         _invoice_transition_garde(db, item_id, data)
     _oee_garde(db, model, item_id, data)
     _energy_garde(model, data)
+    _opportunite_garde(db, model, data)
+    _bl_stock_garde(db, model, item_id, data)
     _nc_close_garde(db, model, item_id, data)
     _maintenance_order_close_garde(db, model, item_id, data)
     _training_action_close_garde(db, model, item_id, data)
@@ -1423,15 +1567,62 @@ def delete_item(model: str, item_id: str, request: Request):
     if not db.scalar(f"SELECT COUNT(*) FROM {model} WHERE id=?", (item_id,)):
         raise HTTPException(404, "Introuvable")
     _delete_garde(db, model, str(item_id))
+    bv_facture = db.scalar("SELECT facture_id FROM bons_versement WHERE id=?", (str(item_id),)) if model == "bons_versement" else None
     lines = spec.get("lines")
     if lines:
         db.execute(f"DELETE FROM {lines['table']} WHERE {lines['fk']}=?", (item_id,))
     db.execute(f"DELETE FROM {model} WHERE id=?", (item_id,))
     db.log(user["username"], "DELETE", model, item_id)
+    if bv_facture:
+        _recompute_facture_paye(db, bv_facture)
     return {"ok": True}
 
 
 # ---------- lignes de documents ----------
+
+def _set_lines_cols(db: DB, model: str, item_id, lines: list, lines_spec: dict, fk: str, user: dict):
+    """v9.5.0 : remplacement transactionnel des lignes NON tarifées (bons réception / livraison).
+    Validation : colonnes whitelistées, quantités numériques finies >= 0, article existant."""
+    cols, num = lines_spec["cols"], set(lines_spec.get("num") or [])
+    clean = []
+    for l in lines:
+        if not isinstance(l, dict):
+            raise HTTPException(400, "Ligne invalide : un objet par ligne est attendu.")
+        row = {}
+        for c in cols:
+            v = l.get(c)
+            if c == "article_id":
+                v = str(v or "").strip()
+                if v and not db.scalar("SELECT COUNT(*) FROM articles WHERE id=?", (v,)):
+                    raise HTTPException(400, f"Article inconnu : {v}")
+                row[c] = v or None
+            elif c in num:
+                try:
+                    n = float(v) if v not in (None, "") else 0.0
+                except (TypeError, ValueError):
+                    raise HTTPException(400, f"Ligne invalide : « {c} » doit être numérique.")
+                if not math.isfinite(n) or n < 0:
+                    raise HTTPException(400, f"Ligne invalide : « {c} » doit être un nombre fini >= 0.")
+                row[c] = n
+            else:
+                row[c] = str(v).strip() if v is not None else ""
+        clean.append(row)
+    col_list = ", ".join(cols)
+    placeholders = ", ".join("?" * (len(cols) + 1))
+    with db.lock:
+        try:
+            db.cur.execute(f"DELETE FROM {lines_spec['table']} WHERE {fk}=?", (item_id,))
+            db.cur.executemany(
+                f"INSERT INTO {lines_spec['table']} ({fk}, {col_list}) VALUES ({placeholders})",
+                [(item_id, *[r[c] for c in cols]) for r in clean])
+            db.cur.execute(f"UPDATE {model} SET updated_at=CURRENT_TIMESTAMP WHERE id=?", (item_id,))
+            db.conn.commit()
+        except Exception:
+            db.conn.rollback()
+            raise
+    db.log(user["username"], "LINES", model, str(item_id), f"{len(clean)} lignes")
+    return {"ok": True, "nb_lignes": len(clean)}
+
 
 @router.post("/{model}/{item_id}/lines")
 def set_lines(model: str, item_id: str, payload: dict, request: Request):
@@ -1444,6 +1635,9 @@ def set_lines(model: str, item_id: str, payload: dict, request: Request):
     lines = payload.get("lines") or []
     lines_spec = MODELS[model]["lines"]
     fk = lines_spec["fk"]
+    # v9.5.0 : lignes non tarifées (BR/BL) — colonnes déclarées dans le registre.
+    if lines_spec.get("cols"):
+        return _set_lines_cols(db, model, item_id, lines, lines_spec, fk, user)
     # v9.1 : validation stricte des lignes (types numériques, quantités/prix ≥ 0,
     # remise 0-100 %, taux TVA 0-1) — avant toute écriture, aucun état partiel.
     clean = []

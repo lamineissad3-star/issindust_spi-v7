@@ -1,4 +1,4 @@
-# ISSINDUST-SPI v9.4.0 « TAKT »
+# ISSINDUST-SPI v9.5.0 « TAKT »
 
 Système de Pilotage Industriel web local pour ISSINDUST — transformation de verre plat, Béjaïa, Algérie.
 
@@ -76,3 +76,7 @@ La suite `tests/test_ultra_operational.py` couvre notamment les routes des modè
 - **v7.0 « NEXUS »** : refonte web locale complète — voir [CHANGELOG.md](CHANGELOG.md)
 - **v8.0 « SENTINEL »** : durcissement sécurité + arsenal de pilotage financier
 - **v9.0 « TAKT »** : MES lean (OEE, Andon, contre-mesures) + Industrie 5.0 (compétences, carbone, santé des actifs)
+- **v9.5.0 « TAKT »** : renommage des 7 services (Direction Générale, Service Commercial, Service Approvisionnements,
+  Service GDS, Service Opérations Méthodes Production, Service Gestion d'Actifs, Service MQHSE),
+  intégration des 5 documents commerciaux (BR/BL/BV/Facture pro-format/Facture — impression incluse),
+  pipeline commercial pondéré, demandes d'achat, indicateurs GDS — voir [DOCUMENTS_COMMERCIAUX.md](docs/DOCUMENTS_COMMERCIAUX.md)

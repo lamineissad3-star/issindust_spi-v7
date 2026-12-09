@@ -264,3 +264,33 @@ tbody tr { transition: background-color .12s ease; }
   .action-open { justify-self: start; }
   .management-section-head { align-items: flex-start; flex-direction: column; }
 }
+
+/* ================= v9.5.0 — impression des documents commerciaux ================= */
+#print-area { display: none; }
+.pdoc { font-size: 12px; color: #111; }
+.pdoc-head { display: flex; align-items: flex-start; gap: 12px; border-bottom: 2px solid #111; padding-bottom: 8px; margin-bottom: 10px; }
+.pdoc-logo { height: 54px; }
+.pdoc-ent { flex: 1; font-size: 11px; line-height: 1.45; }
+.pdoc-titre { font-size: 17px; font-weight: 700; text-align: right; }
+.pdoc-titre span { font-size: 11px; font-weight: 400; color: #444; }
+.pdoc-meta { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+.pdoc-meta th { text-align: left; padding: 3px 8px 3px 0; width: 190px; color: #444; font-weight: 600; }
+.pdoc-meta td { padding: 3px 0; }
+.pdoc-table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+.pdoc-table th, .pdoc-table td { border: 1px solid #999; padding: 4px 6px; text-align: left; font-size: 11px; }
+.pdoc-table th { background: #eee; }
+.pdoc-table td.num, .pdoc-totaux td.num { text-align: right; }
+.pdoc-totaux { margin-left: auto; width: 280px; margin-top: 6px; }
+.pdoc-totaux table { width: 100%; border-collapse: collapse; }
+.pdoc-totaux td { padding: 3px 6px; }
+.pdoc-totaux tr.pdoc-ttc td { font-weight: 700; border-top: 2px solid #111; }
+.pdoc-notes { font-size: 11px; margin-top: 8px; }
+.pdoc-sign { display: flex; justify-content: space-between; gap: 40px; margin-top: 26px; font-size: 11px; }
+.pdoc-foot { margin-top: 18px; border-top: 1px solid #999; padding-top: 5px; font-size: 10px; color: #555; text-align: center; }
+@media print {
+  #login-view, #main-view, #toast, #palette, #modal { display: none !important; }
+  #print-area { display: block !important; }
+  body { background: #fff !important; }
+  .pdoc { font-family: "Segoe UI", Arial, sans-serif; }
+  .pdoc-table th { background: #eee !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

@@ -98,9 +98,10 @@ $("#btn-pwd").addEventListener("click", () => {
 
 /* ================= NAVIGATION ================= */
 const MODULE_LABELS = {
-  dashboard: "Command Center", ventes: "Ventes", achats: "Achats", stocks: "Stocks",
-  production: "Production verre", equipements: "Équipements", finance: "Finance",
-  gouvernance: "Gouvernance", qms: "Qualité & HSE", i5: "Industrie 5.0", admin: "Administration",
+  dashboard: "Direction Générale", ventes: "Service Commercial", achats: "Service Approvisionnements",
+  stocks: "Service GDS", production: "Service Opérations Méthodes Production",
+  equipements: "Service Gestion d'Actifs", finance: "Finance", gouvernance: "Gouvernance",
+  qms: "Service MQHSE", i5: "Industrie 5.0", admin: "Administration",
 };
 const MODULE_ICONS = { dashboard: "⚡", ventes: "🧾", achats: "🤝", stocks: "📦", production: "🏭", equipements: "⚙️", finance: "📈", gouvernance: "🧭", qms: "🏅", i5: "🌱", admin: "🔐" };
 
@@ -119,12 +120,18 @@ function buildNav() {
     g.className = "nav-group";
     g.innerHTML = `<div class="nav-group-title">${MODULE_ICONS[mod]} ${MODULE_LABELS[mod]}</div>`;
     if (mod === "dashboard") {
-      g.innerHTML += `<button class="nav-item" data-route="dashboard"><span class="nav-ico">⚡</span>Command Center</button>`;
+      g.innerHTML += `<button class="nav-item" data-route="dashboard"><span class="nav-ico">⚡</span>Direction Générale</button>`;
       g.innerHTML += `<button class="nav-item" data-route="m/daily_management_view"><span class="nav-ico">🧭</span>Revue quotidienne SQCDP</button>`;
       g.innerHTML += `<button class="nav-item" data-route="m/management_scorecard_view"><span class="nav-ico">🎯</span>Scorecard stratégique</button>`;
     }
     for (const [name, spec] of items) {
       g.innerHTML += `<button class="nav-item" data-route="m/${name}"><span class="nav-ico">${spec.icon || "•"}</span>${esc(spec.label)}</button>`;
+    }
+    if (mod === "ventes") {
+      g.innerHTML += `<button class="nav-item" data-route="m/ventes_pipeline_view"><span class="nav-ico">🎯</span>Pipeline commercial</button>`;
+    }
+    if (mod === "stocks") {
+      g.innerHTML += `<button class="nav-item" data-route="m/stocks_indicateurs_view"><span class="nav-ico">📦</span>Indicateurs GDS</button>`;
     }
     if (mod === "finance") {
       g.innerHTML += `<button class="nav-item" data-route="m/finance_view"><span class="nav-ico">📊</span>Plan & simulations</button>`;
@@ -171,6 +178,8 @@ async function route() {
     else if (h === "m/daily_management_view") await renderDailyManagement(c);
     else if (h === "m/management_scorecard_view") await renderScorecard(c);
     else if (h === "m/asset_operations_view") await renderAssetOperations(c);
+    else if (h === "m/ventes_pipeline_view") await renderPipeline(c);
+    else if (h === "m/stocks_indicateurs_view") await renderIndicateursGds(c);
     else if (h === "m/finance_view") await renderFinance(c);
     else if (h === "m/mes_andon_view") await renderAndon(c);
     else if (h === "m/mes_oee_view") await renderOEE(c);
@@ -378,6 +387,7 @@ async function renderModel(c, model) {
       <span class="spacer"></span>
       <span class="badge info">${data.total} enregistrement(s)</span>
       <button class="btn btn-sm" id="m-export">⬇ CSV</button>
+      ${PRINT_CONFIG[model] ? `<button class="btn btn-sm" id="m-print" title="Imprimer le document sélectionné">🖨 Imprimer</button>` : ""}
       ${spec.read_only ? "" : `<button class="btn btn-primary btn-sm" id="m-new">＋ Nouveau</button>`}
     </div>
     ${modelToolbar(model)}
@@ -395,11 +405,16 @@ async function renderModel(c, model) {
     </div>`;
 
   $("#m-export").onclick = () => downloadCsv(model);
+  if ($("#m-print")) $("#m-print").onclick = () => {
+    const sel = (state.lastDoc || {})[model];
+    if (!sel) { toast("Ouvrez d'abord un enregistrement (cliquez sur sa ligne), puis imprimez.", "err"); return; }
+    printDoc(model, sel);
+  };
   if ($("#m-new")) $("#m-new").onclick = () => formModal(model, null);
   $("#m-search").oninput = debounce((e) => { view.q = e.target.value; view.offset = 0; route(); }, 350);
   $("#m-prev").onclick = () => { view.offset = Math.max(0, offset - pageSize); route(); };
   $("#m-next").onclick = () => { if (offset + data.items.length < data.total) { view.offset = offset + pageSize; route(); } };
-  $$("tbody tr[data-id]", c).forEach((tr) => (tr.onclick = () => formModal(model, tr.dataset.id)));
+  $$("tbody tr[data-id]", c).forEach((tr) => (tr.onclick = () => { (state.lastDoc = state.lastDoc || {})[model] = tr.dataset.id; formModal(model, tr.dataset.id); }));
   attachToolbar(model, c);
 }
 
@@ -529,6 +544,11 @@ $("#modal").addEventListener("click", (e) => { if (e.target === $("#modal")) clo
 async function formModal(model, id, defaults = {}) {
   const spec = state.models[model];
   const item = id ? await api(`/${model}/${id}`) : { ...defaults };
+  if (id) (state.lastDoc = state.lastDoc || {})[model] = id;
+  let articleOptions = [];
+  if (spec.lines && spec.lines.cols && spec.lines.cols.includes("article_id")) {
+    try { articleOptions = (await api("/articles?limit=1000")).items.map((r) => [r.id, `${r.id} — ${r.designation || ""}`]); } catch { articleOptions = []; }
+  }
   const title = (id ? "Modifier " : "Nouveau ") + spec.label + (id ? ` — ${id}` : "");
   const refOptions = {};
   for (const [k, f] of Object.entries(spec.fields)) {
@@ -556,11 +576,24 @@ async function formModal(model, id, defaults = {}) {
     return `<div><label>${esc(f.label)}</label><input name="${k}" type="${t}" value="${esc(v)}" step="${f.step || ""}" ${req}></div>`;
   };
   const fieldsHtml = Object.entries(spec.fields).map(([k, f]) => fieldHtml(k, f)).join("");
+  const lineRowCols = (l) => `<tr>${spec.lines.cols.map((c) => {
+    if (c === "article_id")
+      return `<td><select name="lc-article_id" style="min-width:160px"><option value="">—</option>${articleOptions.map(([aid, lab]) => `<option value="${esc(aid)}" ${l.article_id === aid ? "selected" : ""}>${esc(lab)}</option>`).join("")}</select></td>`;
+    if ((spec.lines.num || []).includes(c))
+      return `<td><input name="lc-${c}" type="number" step="0.01" min="0" value="${l[c] ?? 0}" style="width:90px"></td>`;
+    return `<td><input name="lc-${c}" value="${esc(l[c] || "")}"></td>`;
+  }).join("")}<td><button type="button" class="btn btn-ghost btn-sm line-remove" aria-label="Supprimer la ligne">✕</button></td></tr>`;
+  const isCols = !!(spec.lines && spec.lines.cols);
   const linesHtml = spec.lines ? `
     <h3 style="margin-top:16px">${esc(spec.lines.label)}</h3>
+    ${isCols ? `
+    <table class="lines-table" id="lines-table"><thead><tr>
+      ${spec.lines.cols.map((c) => `<th>${esc(LINE_COL_LABELS[c] || c)}</th>`).join("")}<th></th></tr></thead>
+    <tbody>${(item.lines || [{}, {}, {}]).map(lineRowCols).join("")}</tbody></table>`
+    : `
     <table class="lines-table" id="lines-table"><thead><tr>
       <th>Désignation</th><th>Qté</th><th>Prix unitaire</th><th>Remise %</th><th>TVA</th><th>Total HT</th><th></th></tr></thead>
-    <tbody>${(item.lines || [{}, {}, {}]).map(lineRow).join("")}</tbody></table>
+    <tbody>${(item.lines || [{}, {}, {}]).map(lineRow).join("")}</tbody></table>`}
     <button class="btn btn-sm" id="line-add" style="margin-top:8px">＋ Ligne</button>
     <p style="margin-top:8px" id="lines-totals"></p>` : "";
 
@@ -577,6 +610,7 @@ async function formModal(model, id, defaults = {}) {
 
   if (spec.lines) {
     const recalc = () => {
+      if (isCols) return;
       let ht = 0, tva = 0;
       $$("#lines-table tbody tr").forEach((tr) => {
         const q = +$("input[name=l-quantite]", tr).value || 0;
@@ -595,7 +629,7 @@ async function formModal(model, id, defaults = {}) {
       const remove = event.target.closest(".line-remove");
       if (remove) { remove.closest("tr").remove(); recalc(); }
     });
-    $("#line-add").onclick = () => { $("#lines-table tbody").insertAdjacentHTML("beforeend", lineRow({})); recalc(); };
+    $("#line-add").onclick = () => { $("#lines-table tbody").insertAdjacentHTML("beforeend", isCols ? lineRowCols({}) : lineRow({})); recalc(); };
     recalc();
   }
 
@@ -622,14 +656,26 @@ async function formModal(model, id, defaults = {}) {
       if (id) { await api(`/${model}/${id}`, { method: "PATCH", body }); }
       else { const r = await api(`/${model}`, { method: "POST", body }); itemId = r.id; }
       if (spec.lines) {
-        const lines = $$("#lines-table tbody tr").map((tr) => ({
-          designation: $("input[name=l-designation]", tr).value,
-          quantite: +$("input[name=l-quantite]", tr).value || 0,
-          prix_unitaire: +$("input[name=l-prix_unitaire]", tr).value || 0,
-          remise_pct: +$("input[name=l-remise_pct]", tr).value || 0,
-          tva_taux: +$("select[name=l-tva_taux]", tr).value || 0,
-        })).filter((l) => l.designation || l.quantite);
-        const fk = spec.lines.fk;
+        let lines;
+        if (spec.lines.cols) {
+          lines = $$("#lines-table tbody tr").map((tr) => {
+            const o = {};
+            for (const c of spec.lines.cols) {
+              const el = $(`[name=lc-${c}]`, tr);
+              if (!el) continue;
+              o[c] = (spec.lines.num || []).includes(c) ? (+el.value || 0) : el.value;
+            }
+            return o;
+          }).filter((l) => l.article_id || l.designation);
+        } else {
+          lines = $$("#lines-table tbody tr").map((tr) => ({
+            designation: $("input[name=l-designation]", tr).value,
+            quantite: +$("input[name=l-quantite]", tr).value || 0,
+            prix_unitaire: +$("input[name=l-prix_unitaire]", tr).value || 0,
+            remise_pct: +$("input[name=l-remise_pct]", tr).value || 0,
+            tva_taux: +$("select[name=l-tva_taux]", tr).value || 0,
+          })).filter((l) => l.designation || l.quantite);
+        }
         await api(`/${model}/${itemId}/lines`, { method: "POST", body: { lines } });
       }
       closeModal();
@@ -807,7 +853,9 @@ function openPalette() {
   inp.focus();
 }
 function renderPalette(q) {
-  const entries = [["dashboard", "Command Center", "⚡", "Vue"],
+  const entries = [["dashboard", "Direction Générale", "⚡", "Vue"],
+    ["m/ventes_pipeline_view", "Pipeline commercial pondéré", "🎯", "Service Commercial"],
+    ["m/stocks_indicateurs_view", "Indicateurs GDS", "📦", "Service GDS"],
     ["m/asset_operations_view", "Fiabilité actifs & ordres maintenance", "🛠️", "Équipements"],
     ["m/i5_development_view", "Parcours de formation & développement", "🎓", "Industrie 5.0"],
     ["m/daily_management_view", "Revue quotidienne SQCDP", "🧭", "Pilotage"],
@@ -900,6 +948,142 @@ async function renderFinance(c) {
         ${plan.journal.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Compte</th><th>Libellé</th><th>Débit</th><th>Crédit</th></tr></thead>
         <tbody>${plan.journal.map((j) => `<tr><td>${esc(j.date_ecriture)}</td><td><span class="badge info">${esc(j.compte)}</span></td><td>${esc(j.libelle)}</td><td class="num">${fmtDA(j.debit)}</td><td class="num">${fmtDA(j.credit)}</td></tr>`).join("")}</tbody></table></div>` : `<p style="color:var(--i-muted)">Aucune écriture — les écritures se créent à l'émission des factures.</p>`}</div>
     </div>`;
+}
+
+/* ================= v9.5.0 — PIPELINE COMMERCIAL & INDICATEURS GDS ================= */
+async function renderPipeline(c) {
+  const p = await api("/ventes/pipeline");
+  const opps = await api("/opportunites?limit=200");
+  const refNames = await loadRefNames("opportunites", opps.items);
+  const etapeCls = { PROSPECT: "info", "QUALIFIÉ": "info", DEVIS: "", "NÉGOCIATION": "warn", "GAGNÉ": "ok", PERDU: "bad" };
+  c.innerHTML = `
+    <div class="page-head"><h2>🎯 Pipeline commercial — Service Commercial</h2><span class="spacer"></span>
+      <button class="btn btn-primary btn-sm" id="opp-new">＋ Nouvelle opportunité</button></div>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-label">Opportunités ouvertes</div><div class="kpi-value">${p.nb_opportunites}</div><div class="kpi-hint">toutes étapes</div></div>
+      <div class="kpi"><div class="kpi-label">Montant total estimé</div><div class="kpi-value">${fmtDA(p.montant_total)}</div></div>
+      <div class="kpi ok"><div class="kpi-label">Montant pondéré (Σ montant × probabilité)</div><div class="kpi-value">${fmtDA(p.montant_pondere)}</div><div class="kpi-hint">prévisionnable — pattern priorisation par propension</div></div>
+    </div>
+    <div class="card"><h3>Répartition par étape</h3>
+      <div class="table-wrap"><table><thead><tr><th>Étape</th><th>Nb</th><th>Montant total</th><th>Montant pondéré</th></tr></thead>
+      <tbody>${p.par_etape.map((e) => `<tr><td><span class="badge ${etapeCls[e.etape] || ""}">${esc(e.etape)}</span></td>
+        <td class="num">${e.nb}</td><td class="num">${fmtDA(e.montant_total)}</td><td class="num"><b>${fmtDA(e.montant_pondere)}</b></td></tr>`).join("") || `<tr><td colspan="4" style="color:var(--i-muted)">Aucune opportunité</td></tr>`}</tbody></table></div></div>
+    <div class="card"><h3>Opportunités</h3>
+      <div class="table-wrap"><table><thead><tr><th>ID</th><th>Client</th><th>Objet</th><th>Montant</th><th>Prob.</th><th>Étape</th><th>Clôture prévue</th></tr></thead>
+      <tbody>${opps.items.map((o) => `<tr><td><b>${esc(o.id)}</b></td><td>${fmtCell("opportunites", "client_id", o.client_id, refNames)}</td>
+        <td>${esc(o.designation || "")}</td><td class="num">${fmtDA(o.montant_estime)}</td><td class="num">${o.probabilite_pct ?? 0} %</td>
+        <td><span class="badge ${etapeCls[o.etape] || ""}">${esc(o.etape || "")}</span></td><td>${esc(o.date_cloture_prevue || "—")}</td></tr>`).join("") || `<tr><td colspan="7" style="color:var(--i-muted)">Aucune opportunité</td></tr>`}</tbody></table></div></div>`;
+  $("#opp-new").onclick = () => formModal("opportunites", null);
+}
+
+async function renderIndicateursGds(c) {
+  const d = await api("/stocks/indicateurs" + (state.gdsJours ? `?jours=${state.gdsJours}` : ""));
+  c.innerHTML = `
+    <div class="page-head"><h2>📦 Indicateurs GDS — Service GDS</h2><span class="spacer"></span>
+      <label style="color:var(--i-muted)">Fenêtre (jours)</label>
+      <input id="gds-jours" type="number" min="1" max="3650" value="${d.jours}" style="width:90px">
+      <button class="btn btn-sm" id="gds-reload">Recalculer</button></div>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-label">Valeur du stock (prix d'achat)</div><div class="kpi-value">${fmtDA(d.valeur_stock)}</div><div class="kpi-hint">${d.nb_articles_actifs} article(s) actif(s)</div></div>
+      <div class="kpi ${d.nb_sous_min ? "bad" : "ok"}"><div class="kpi-label">Articles sous minimum</div><div class="kpi-value">${d.nb_sous_min}</div><div class="kpi-hint">réapprovisionnement requis</div></div>
+      <div class="kpi"><div class="kpi-label">Sorties ${d.jours} j (valeur)</div><div class="kpi-value">${fmtDA(d.sorties_valeur)}</div><div class="kpi-hint">${d.sorties_quantite} unité(s)</div></div>
+      <div class="kpi"><div class="kpi-label">Rotation annualisée</div><div class="kpi-value">${d.rotation_annualisee_pct == null ? "—" : d.rotation_annualisee_pct.toFixed(1) + " %"}</div></div>
+      <div class="kpi"><div class="kpi-label">Couverture moyenne</div><div class="kpi-value">${d.couverture_jours == null ? "—" : Math.round(d.couverture_jours) + " j"}</div><div class="kpi-hint">stock / consommation quotidienne</div></div>
+    </div>
+    <div class="card"><h3>Articles sous minimum</h3>
+      <div class="table-wrap"><table><thead><tr><th>ID</th><th>Désignation</th><th>Stock actuel</th><th>Stock min</th><th>Manque</th></tr></thead>
+      <tbody>${d.articles_sous_min.map((a) => `<tr><td><b>${esc(a.id)}</b></td><td>${esc(a.designation || "")}</td>
+        <td class="num">${a.stock_actuel}</td><td class="num">${a.stock_min}</td><td class="num" style="color:var(--i-danger)"><b>${a.stock_min - a.stock_actuel}</b></td></tr>`).join("") || `<tr><td colspan="5" style="color:var(--i-ok)">Aucun article sous minimum ✔</td></tr>`}</tbody></table></div></div>`;
+  $("#gds-reload").onclick = () => { state.gdsJours = +$("#gds-jours").value || 90; route(); };
+}
+
+/* ================= v9.5.0 — IMPRESSION DES DOCUMENTS ================= */
+const LINE_COL_LABELS = { article_id: "Article", designation: "Désignation", quantite_commandee: "Qté commandée",
+  quantite_recue: "Qté reçue", quantite_acceptee: "Qté acceptée", quantite_refusee: "Qté refusée",
+  quantite_livree: "Qté livrée", motif_ecart: "Motif d'écart" };
+
+const PRINT_CONFIG = {
+  devis: { titre: "DEVIS", parties: [["Client", "client_id"]], prix: true },
+  commandes: { titre: "BON DE COMMANDE", parties: [["Client", "client_id"]], prix: true },
+  factures: { titre: "FACTURE", parties: [["Client", "client_id"]], prix: true, entetes: ["date_facture", "date_echeance", "mode_paiement"] },
+  factures_proforma: { titre: "FACTURE PRO-FORMAT", parties: [["Client", "client_id"]], prix: true, entetes: ["date_emission", "date_validite"] },
+  bons_reception: { titre: "BON DE RÉCEPTION", parties: [["Fournisseur", "fournisseur_id"]], prix: false,
+    entetes: ["date_reception", "numero_bl_fournisseur", "commande_ref", "receptionnaire", "statut"] },
+  bons_livraison: { titre: "BON DE LIVRAISON", parties: [["Client", "client_id"]], prix: false,
+    entetes: ["date_livraison", "chauffeur", "vehicule", "statut"] },
+  bons_versement: { titre: "BON DE VERSEMENT", parties: [["Client", "client_id"], ["Facture", "facture_id"]], prix: false,
+    entetes: ["date_versement", "mode_versement", "banque", "numero_bordereau", "statut"], sans_lignes: true, montant_direct: true },
+};
+
+async function printDoc(model, id) {
+  const cfg = PRINT_CONFIG[model];
+  if (!cfg) return;
+  const doc = await api(`/${model}/${id}`);
+  const ent = (state.me && state.me.entreprise) || {};
+  const parties = [];
+  for (const [label, field] of cfg.parties) {
+    const refModel = (state.models[model].fields[field] || {}).ref_model;
+    if (!doc[field]) { parties.push([label, "—"]); continue; }
+    let nom = doc[field];
+    try {
+      const ref = await api(`/${refModel}/${doc[field]}`);
+      nom = `${doc[field]} — ${ref[state.models[refModel].title_field] || ""}`;
+    } catch { /* garde l'id brut */ }
+    parties.push([label, nom]);
+  }
+  let lignesHtml = "";
+  if (!cfg.sans_lignes) {
+    let arts = {};
+    const cols = state.models[model].lines && state.models[model].lines.cols;
+    if (cols) {
+      try { (await api("/articles?limit=1000")).items.forEach((a) => (arts[a.id] = a.designation || a.id)); } catch {}
+      lignesHtml = `<table class="pdoc-table"><thead><tr>${cols.map((c) => `<th>${LINE_COL_LABELS[c] || c}</th>`).join("")}</tr></thead><tbody>
+        ${(doc.lines || []).map((l) => `<tr>${cols.map((c) => `<td>${c === "article_id" ? esc(arts[l[c]] || l[c] || "") : esc(String(l[c] ?? ""))}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    } else {
+      lignesHtml = `<table class="pdoc-table"><thead><tr><th>Désignation</th><th>Qté</th><th>Prix unitaire</th><th>Remise %</th><th>Total HT</th></tr></thead><tbody>
+        ${(doc.lines || []).map((l) => `<tr><td>${esc(l.designation || "")}</td><td class="num">${l.quantite}</td><td class="num">${fmtDA(l.prix_unitaire)}</td>
+          <td class="num">${l.remise_pct}</td><td class="num">${fmtDA(l.total_ht)}</td></tr>`).join("")}</tbody></table>`;
+    }
+  }
+  const entetes = (cfg.entetes || []).map((k) => {
+    const f = state.models[model].fields[k];
+    let v = doc[k];
+    if (f && f.type === "number") v = fmtDA(v);
+    return [f ? f.label : k, v ? String(v) : "—"];
+  });
+  const logo = "/static/logo_issindust.png";
+  const totaux = cfg.prix && doc.montant_ttc != null ? `
+    <div class="pdoc-totaux"><table>
+      <tr><td>Total HT</td><td class="num">${fmtDA(doc.montant_ht)}</td></tr>
+      <tr><td>TVA</td><td class="num">${fmtDA(doc.montant_tva)}</td></tr>
+      <tr class="pdoc-ttc"><td>Total TTC</td><td class="num">${fmtDA(doc.montant_ttc)}</td></tr>
+      ${model === "factures" ? `<tr><td>Droit de timbre</td><td class="num">${fmtDA(doc.droit_timbre)}</td></tr>
+      <tr><td>Déjà payé</td><td class="num">${fmtDA(doc.montant_paye)}</td></tr>` : ""}
+    </table></div>`
+    : (cfg.montant_direct ? `<div class="pdoc-totaux"><table><tr class="pdoc-ttc"><td>Montant versé</td><td class="num">${fmtDA(doc.montant)}</td></tr></table></div>` : "");
+  $("#print-area").innerHTML = `
+    <div class="pdoc">
+      <div class="pdoc-head">
+        <div>${logo ? `<img src="${logo}" class="pdoc-logo" alt="logo">` : ""}</div>
+        <div class="pdoc-ent"><b>${esc(ent.nom || "ISSINDUST")}</b><br>${esc(ent.adresse || "")}<br>
+          ${ent.nif ? "NIF " + esc(ent.nif) + " · " : ""}${ent.nis ? "NIS " + esc(ent.nis) + " · " : ""}${ent.nrc ? "NRC " + esc(ent.nrc) : ""}
+          ${ent.ai ? "· AI " + esc(ent.ai) : ""}${ent.rib ? "<br>RIB " + esc(ent.rib) : ""}</div>
+        <div class="pdoc-titre">${esc(cfg.titre)}<br><span>${esc(doc.id)}</span></div>
+      </div>
+      <table class="pdoc-meta">
+        ${parties.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}
+        ${entetes.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}
+      </table>
+      ${lignesHtml}
+      ${totaux}
+      ${(doc.observations || doc.ecart_note || doc.conditions) ? `<p class="pdoc-notes"><b>Notes :</b> ${esc([doc.conditions, doc.ecart_note, doc.observations].filter(Boolean).join(" — "))}</p>` : ""}
+      <div class="pdoc-sign">
+        <div>Signature émetteur<br><br><br>______________________</div>
+        <div>Signature destinataire (« bon pour accord »)<br><br><br>______________________</div>
+      </div>
+      <div class="pdoc-foot">${esc(ent.nom || "ISSINDUST")} — Document généré par ISSINDUST-SPI · ISO 9001:2026</div>
+    </div>`;
+  window.print();
 }
 
 /* démarrage */

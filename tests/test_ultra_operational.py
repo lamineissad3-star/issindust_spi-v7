@@ -62,7 +62,7 @@ class UltraOperationalTests(unittest.TestCase):
         response = self.client.get("/health")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["codename"], "TAKT")
-        self.assertEqual(response.json()["version"], "9.4.0")
+        self.assertEqual(response.json()["version"], Config.VERSION)  # v9.5.0 : version dynamique
         for header in ("content-security-policy", "x-content-type-options", "x-frame-options", "referrer-policy"):
             self.assertIn(header, response.headers)
         login = self.client.post("/api/auth/login", json={"username": "admin", "password": "Takt-Test-2026!"})
@@ -264,7 +264,7 @@ class UltraOperationalTests(unittest.TestCase):
         self.assertIn(".andon-resolve", js)
         self.assertIn(".line-remove", js)
         html = Path("app/static/index.html").read_text(encoding="utf-8")
-        self.assertIn("ISSINDUST-SPI v9.4.0 TAKT", html)
+        self.assertIn(f"ISSINDUST-SPI v{Config.VERSION} TAKT", html)  # v9.5.0 : version dynamique
         self.assertNotIn("v7.0 NEXUS", html)
         self.assertIn("table-pagination", js)
         self.assertIn("btn-menu", js)

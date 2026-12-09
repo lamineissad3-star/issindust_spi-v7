@@ -120,6 +120,72 @@ MODELS: dict[str, dict] = {
         },
         "lines": {"table": "facture_lines", "fk": "facture_id", "label": "Lignes de facture"},
     },
+    # v9.5.0 — intégration des documents commerciaux (patterns : Faneva01/gestion_achats
+    # Reception/LigneReception (quantités BL/reçues/acceptées/refusées), SupplyChainX livraison,
+    # Mahith0534/Prospect_Pulse pipeline priorisé). Aucun code tiers copié : conception propre.
+    "bons_livraison": {
+        "module": "ventes", "naming": "BL", "label": "Bons de livraison", "icon": "\U0001f69a",
+        "title_field": "id",
+        "fields": {
+            "client_id": FIELD("Client", "ref", ref_model="clients", required=True),
+            "commande_id": FIELD("Commande liée", "ref", ref_model="commandes"),
+            "facture_id": FIELD("Facture liée", "ref", ref_model="factures"),
+            "date_livraison": FIELD("Date livraison", "date", required=True),
+            "chauffeur": FIELD("Chauffeur"), "vehicule": FIELD("Véhicule"),
+            "statut": FIELD("Statut", "combo", ["BROUILLON", "PRÉPARÉE", "LIVRÉE", "ANNULÉE"], default="BROUILLON"),
+            "signature_client": FIELD("Signature client"),
+            "observations": FIELD("Observations", "textarea"),
+        },
+        "lines": {"table": "bon_livraison_lines", "fk": "bon_livraison_id", "label": "Lignes du bon de livraison",
+                  "cols": ["article_id", "designation", "quantite_commandee", "quantite_livree", "motif_ecart"],
+                  "num": ["quantite_commandee", "quantite_livree"]},
+    },
+    "factures_proforma": {
+        "module": "ventes", "naming": "PF", "label": "Factures pro-format", "icon": "\U0001f4cb",
+        "title_field": "id",
+        "fields": {
+            "client_id": FIELD("Client", "ref", ref_model="clients", required=True),
+            "date_emission": FIELD("Date émission", "date", required=True),
+            "date_validite": FIELD("Valable jusqu'au", "date"),
+            "statut": FIELD("Statut", "combo", ["BROUILLON", "ÉMISE", "ACCEPTÉE", "CONVERTIE", "EXPIRÉE"], default="BROUILLON"),
+            "montant_ht": FIELD("Montant HT DA", "number", step=1000, default=0),
+            "montant_tva": FIELD("TVA DA", "number", step=1000, default=0),
+            "montant_ttc": FIELD("Montant TTC DA", "number", step=1000, default=0),
+            "conditions": FIELD("Conditions", "textarea"),
+        },
+        "lines": {"table": "facture_proforma_lines", "fk": "proforma_id", "label": "Lignes pro-format"},
+    },
+    "opportunites": {
+        "module": "ventes", "naming": "OPP", "label": "Opportunités (pipeline)", "icon": "\U0001f3af",
+        "title_field": "designation",
+        "fields": {
+            "client_id": FIELD("Client", "ref", ref_model="clients", required=True),
+            "designation": FIELD("Objet / besoin", required=True),
+            "montant_estime": FIELD("Montant estimé DA", "number", step=1000, required=True),
+            "probabilite_pct": FIELD("Probabilité %", "number", step=5, required=True),
+            "etape": FIELD("Étape", "combo", ["PROSPECT", "QUALIFIÉ", "DEVIS", "NÉGOCIATION", "GAGNÉ", "PERDU"], default="PROSPECT"),
+            "date_cloture_prevue": FIELD("Clôture prévue", "date"),
+            "source": FIELD("Source"),
+            "observations": FIELD("Observations", "textarea"),
+        },
+    },
+    # v9.5.0 — Bon de versement : encaissement rattaché à une facture ; à l'état VERSÉ,
+    # le montant payé de la facture est recalculé (BV VERSÉ + paiements) — idempotent.
+    "bons_versement": {
+        "module": "finance", "naming": "BV", "label": "Bons de versement", "icon": "\U0001f4b5",
+        "title_field": "id",
+        "fields": {
+            "client_id": FIELD("Client", "ref", ref_model="clients"),
+            "facture_id": FIELD("Facture", "ref", ref_model="factures"),
+            "date_versement": FIELD("Date versement", "date", required=True),
+            "montant": FIELD("Montant DA", "number", step=1000, required=True),
+            "mode_versement": FIELD("Mode", "combo", ["ESPÈCES", "CHÈQUE", "VIREMENT", "VERSEMENT BANCAIRE"], required=True),
+            "banque": FIELD("Banque"),
+            "numero_bordereau": FIELD("N° bordereau"),
+            "statut": FIELD("Statut", "combo", ["SAISI", "VERSÉ", "COMPTABILISÉ"], default="SAISI"),
+            "observations": FIELD("Observations", "textarea"),
+        },
+    },
     "glass_formats": {
         "module": "production", "naming": "FMT", "label": "Formats verre", "icon": "🥃",
         "title_field": "code",
@@ -275,6 +341,41 @@ MODELS: dict[str, dict] = {
             "paiement_score": FIELD("Note paiement /5", "number", step=1, default=3),
             "score_batna": FIELD("Score BATNA", "number", step=0.1, default=0),
             "decision": FIELD("Décision", "combo", ["À_ANALYSER", "RETENIR", "NÉGOCIER", "BATNA_SECOURS", "ÉVITER"], default="À_ANALYSER"),
+            "observations": FIELD("Observations", "textarea"),
+        },
+    },
+    # v9.5.0 — Bon de réception (pattern Faneva01/gestion_achats : Reception + LigneReception
+    # quantités BL/reçues/acceptées/refusées + motif d'écart, reste-à-livrer) — conception propre.
+    "bons_reception": {
+        "module": "achats", "naming": "BR", "label": "Bons de réception", "icon": "\U0001f4e5",
+        "title_field": "id",
+        "fields": {
+            "fournisseur_id": FIELD("Fournisseur", "ref", ref_model="fournisseurs", required=True),
+            "commande_ref": FIELD("Réf. bon de commande"),
+            "numero_bl_fournisseur": FIELD("N° BL fournisseur"),
+            "date_reception": FIELD("Date réception", "date", required=True),
+            "receptionnaire": FIELD("Réceptionnaire"),
+            "atelier_destination": FIELD("Atelier destination", "combo", ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"]),
+            "statut": FIELD("Statut", "combo", ["BROUILLON", "CONFORME", "CONFORME AVEC ÉCARTS", "REFUSÉ"], default="BROUILLON"),
+            "ecart_note": FIELD("Note d'écart", "textarea"),
+            "observations": FIELD("Observations", "textarea"),
+        },
+        "lines": {"table": "bon_reception_lines", "fk": "bon_reception_id", "label": "Lignes du bon de réception",
+                  "cols": ["article_id", "designation", "quantite_commandee", "quantite_recue", "quantite_acceptee", "quantite_refusee", "motif_ecart"],
+                  "num": ["quantite_commandee", "quantite_recue", "quantite_acceptee", "quantite_refusee"]},
+    },
+    "demandes_achat": {
+        "module": "achats", "naming": "DA", "label": "Demandes d'achat", "icon": "\U0001f4dd",
+        "title_field": "designation",
+        "fields": {
+            "demandeur": FIELD("Demandeur", required=True),
+            "atelier": FIELD("Atelier", "combo", ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"], required=True),
+            "designation": FIELD("Besoin", required=True),
+            "quantite": FIELD("Quantité", "number", step=1, required=True),
+            "unite": FIELD("Unité"),
+            "date_besoin": FIELD("Date de besoin", "date"),
+            "urgence": FIELD("Urgence", "combo", ["NORMALE", "HAUTE", "CRITIQUE"], default="NORMALE"),
+            "statut": FIELD("Statut", "combo", ["OUVERTE", "EN_COURS", "COMMANDÉE", "REÇUE", "ANNULÉE"], default="OUVERTE"),
             "observations": FIELD("Observations", "textarea"),
         },
     },
@@ -593,9 +694,10 @@ MODELS: dict[str, dict] = {
 }
 
 MODULE_LABELS = {
-    "dashboard": "Command Center", "ventes": "Ventes", "achats": "Achats", "stocks": "Stocks",
-    "production": "Production verre", "equipements": "Équipements", "finance": "Finance",
-    "gouvernance": "Gouvernance", "qms": "Qualité & HSE", "i5": "Industrie 5.0", "admin": "Administration",
+    "dashboard": "Direction Générale", "ventes": "Service Commercial", "achats": "Service Approvisionnements",
+    "stocks": "Service GDS", "production": "Service Opérations Méthodes Production",
+    "equipements": "Service Gestion d'Actifs", "finance": "Finance", "gouvernance": "Gouvernance",
+    "qms": "Service MQHSE", "i5": "Industrie 5.0", "admin": "Administration",
 }
 
 MODULE_ICONS = {

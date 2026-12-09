@@ -72,6 +72,20 @@ class DB:
             "CREATE TABLE IF NOT EXISTS devis_lines (id INTEGER PRIMARY KEY AUTOINCREMENT, devis_id TEXT NOT NULL, designation TEXT, quantite REAL DEFAULT 1, prix_unitaire REAL DEFAULT 0, remise_pct REAL DEFAULT 0, tva_taux REAL DEFAULT 0.19, total_ht REAL DEFAULT 0)",
             "CREATE TABLE IF NOT EXISTS commande_lines (id INTEGER PRIMARY KEY AUTOINCREMENT, commande_id TEXT NOT NULL, designation TEXT, quantite REAL DEFAULT 1, prix_unitaire REAL DEFAULT 0, remise_pct REAL DEFAULT 0, tva_taux REAL DEFAULT 0.19, total_ht REAL DEFAULT 0)",
             "CREATE TABLE IF NOT EXISTS facture_lines (id INTEGER PRIMARY KEY AUTOINCREMENT, facture_id TEXT NOT NULL, designation TEXT, quantite REAL DEFAULT 1, prix_unitaire REAL DEFAULT 0, remise_pct REAL DEFAULT 0, tva_taux REAL DEFAULT 0.19, total_ht REAL DEFAULT 0)",
+            # v9.5.0 — lignes non tarifées des documents de mouvement (pattern gestion_achats :
+            # quantités BL/reçues/acceptées/refusées ; SupplyChainX : livraison).
+            """CREATE TABLE IF NOT EXISTS bon_reception_lines (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, bon_reception_id TEXT NOT NULL,
+                article_id TEXT, designation TEXT,
+                quantite_commandee REAL DEFAULT 0, quantite_recue REAL DEFAULT 0,
+                quantite_acceptee REAL DEFAULT 0, quantite_refusee REAL DEFAULT 0,
+                motif_ecart TEXT)""",
+            """CREATE TABLE IF NOT EXISTS bon_livraison_lines (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, bon_livraison_id TEXT NOT NULL,
+                article_id TEXT, designation TEXT,
+                quantite_commandee REAL DEFAULT 0, quantite_livree REAL DEFAULT 0,
+                motif_ecart TEXT)""",
+            "CREATE TABLE IF NOT EXISTS facture_proforma_lines (id INTEGER PRIMARY KEY AUTOINCREMENT, proforma_id TEXT NOT NULL, designation TEXT, quantite REAL DEFAULT 1, prix_unitaire REAL DEFAULT 0, remise_pct REAL DEFAULT 0, tva_taux REAL DEFAULT 0.19, total_ht REAL DEFAULT 0)",
             """CREATE TABLE IF NOT EXISTS cutting_plan_lines (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, cutting_plan_id TEXT NOT NULL,
                 largeur_piece_mm REAL DEFAULT 0, hauteur_piece_mm REAL DEFAULT 0,
