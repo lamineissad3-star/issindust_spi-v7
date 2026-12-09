@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Point d'entrée applicatif ISSINDUST-SPI v9.4.0 TAKT."""
+"""Point d'entrée applicatif ISSINDUST-SPI v9.5.0 TAKT."""
 from __future__ import annotations
 
 import os
@@ -39,6 +39,11 @@ async def security_headers(request: Request, call_next):
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     if request.url.path.startswith("/api"):
         response.headers["Cache-Control"] = "no-store"
+    # v9.5.0 : les pages et actifs statiques doivent toujours être revalidés —
+    # sans cela le navigateur garde l'ancien app.js (ex. libellés de modules obsolètes)
+    # après une mise à jour du logiciel.
+    if request.url.path == "/" or request.url.path.startswith("/static"):
+        response.headers["Cache-Control"] = "no-cache"
     return response
 
 
