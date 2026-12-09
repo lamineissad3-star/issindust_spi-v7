@@ -34,8 +34,8 @@ class Paths:
 
 
 class Config:
-    VERSION = "9.5.0"
-    CODENAME = "TAKT"
+    VERSION = "10.0.0"
+    CODENAME = "PONT"
     PATHS = Paths()
     HOST = "127.0.0.1"
     PORT = 8787

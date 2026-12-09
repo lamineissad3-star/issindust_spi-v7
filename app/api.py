@@ -294,6 +294,8 @@ def _delete_garde(db: DB, model: str, item_id: str) -> None:
             raise HTTPException(409, "Facture comptabilisée : suppression interdite pour préserver le journal. Passez son statut à ANNULÉE.")
     if model == "mouvements_stock":
         raise HTTPException(409, "Mouvement de stock tracé : suppression interdite. Enregistrez un mouvement inverse pour corriger le stock.")
+    if model == "telemetry_readings":
+        raise HTTPException(409, "Relevé de télémétrie tracé : suppression interdite (historique machine).")
     if model == "countermeasures" and item_id:
         rows = db.rows("SELECT ref_origine FROM countermeasures WHERE id=?", (item_id,))
         if rows:
@@ -918,6 +920,166 @@ def mes_assets(request: Request):
             "note": "Le MTBF n'est pas calculé : les heures de fonctionnement ne sont pas reliées aux pannes. L'intervalle calendaire affiché est un proxy, pas un MTBF ni une prédiction."}
 
 
+# ---------- v10.0 PONT — couche terrain : télémétrie, seuils, états machines ----------
+
+def _terrain_api_key_ok(db: DB, request: Request) -> bool:
+    """La clé API du collecteur terrain (header X-API-Key ou Bearer) est comparée à son
+    hash SHA-256 stocké en settings — la clé en clair n'est jamais persistée."""
+    import hashlib as _hashlib
+    key = request.headers.get("x-api-key") or ""
+    if not key:
+        auth = request.headers.get("authorization") or ""
+        if auth.lower().startswith("bearer "):
+            key = auth[7:].strip()
+    if not key:
+        return False
+    stored = db.scalar("SELECT value FROM settings WHERE key='terrain_api_key_hash'")
+    return bool(stored) and _hashlib.sha256(key.encode()).hexdigest() == stored
+
+
+@router.post("/admin/terrain-key")
+def terrain_key(request: Request):
+    """Génère (ou régénère) la clé API du collecteur terrain. ADMIN uniquement.
+    La clé n'est affichée qu'une seule fois ; seul son hash SHA-256 est conservé."""
+    import secrets as _secrets
+    db: DB = request.app.state.db
+    require(db, request, None)  # session admin (rôle ADMIN) — le require module None laisse passer les non-admins avec permission, on borne ci-dessous
+    user = current_user(db, request)
+    if user["role"] != "ADMIN":
+        raise HTTPException(403, "Réservé au rôle ADMIN")
+    key = _secrets.token_urlsafe(24)
+    import hashlib as _hashlib
+    db.execute("INSERT INTO settings (key, value) VALUES ('terrain_api_key_hash', ?) "
+               "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (_hashlib.sha256(key.encode()).hexdigest(),))
+    db.log(user["username"], "TERRAIN_KEY", details="clé du collecteur terrain (re)générée")
+    return {"api_key": key, "note": "À conserver immédiatement : elle ne sera plus jamais affichée."}
+
+
+@router.post("/mes/telemetry")
+def mes_telemetry(payload: dict, request: Request):
+    """Ingestion de relevés machines (couche terrain). Auth : session OU clé API terrain.
+    Chaque relevé est validé (équipement existant, valeur finie, horodatage ISO) puis, si un
+    seuil actif est dépassé, un signal Andon est créé automatiquement — déterministe, jamais
+    dupliqué tant que l'alerte précédente n'est pas résolue."""
+    db: DB = request.app.state.db
+    try:
+        user = current_user(db, request)
+    except HTTPException:
+        user = None
+    if user is None and not _terrain_api_key_ok(db, request):
+        raise HTTPException(401, "Session ou clé API terrain requise")
+    releves = payload.get("releves")
+    if not isinstance(releves, list) or not releves:
+        raise HTTPException(400, "Fournir « releves » : liste non vide d'objets.")
+    if len(releves) > 1000:
+        raise HTTPException(400, "Lot trop volumineux : 1000 relevés maximum par appel.")
+    from datetime import timedelta
+    now = datetime.utcnow()
+    clean, alertes = [], []
+    for r in releves:
+        if not isinstance(r, dict):
+            raise HTTPException(400, "Chaque relevé doit être un objet.")
+        equipement_id = str(r.get("equipement_id") or "").strip()
+        metric = str(r.get("metric") or "").strip()
+        if not equipement_id or not metric:
+            raise HTTPException(400, "Chaque relevé exige equipement_id et metric.")
+        if not db.scalar("SELECT COUNT(*) FROM equipements WHERE id=?", (equipement_id,)):
+            raise HTTPException(400, f"Équipement inconnu : {equipement_id}")
+        valeur = _finite_number(r.get("valeur"), f"valeur de « {metric} »")
+        horodatage = str(r.get("horodatage") or "").strip()
+        if horodatage:
+            try:
+                horodatage = datetime.fromisoformat(horodatage.replace("Z", "+00:00")).strftime("%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                raise HTTPException(400, f"Horodatage invalide (ISO attendu) : {horodatage!r}")
+        else:
+            horodatage = now.strftime("%Y-%m-%d %H:%M:%S")
+        clean.append({"equipement_id": equipement_id, "metric": metric[:80], "valeur": valeur,
+                      "unite": str(r.get("unite") or "")[:20],
+                      "source": str(r.get("source") or "COLLECTEUR")[:12], "horodatage": horodatage})
+    with db.lock:
+        for c in clean:
+            db.cur.execute("INSERT INTO telemetry_readings (id, equipement_id, metric, valeur, unite, source, horodatage) VALUES (?,?,?,?,?,?,?)",
+                           (db.next_num("TEL", "telemetry_readings"), c["equipement_id"], c["metric"],
+                            c["valeur"], c["unite"], c["source"], c["horodatage"]))
+        db.conn.commit()
+    for c in clean:
+        seuils = db.rows("SELECT id, valeur_min, valeur_max, niveau FROM telemetry_thresholds "
+                         "WHERE equipement_id=? AND metric=? AND COALESCE(actif,1)=1", (c["equipement_id"], c["metric"]))
+        for s in seuils:
+            vmin, vmax = s["valeur_min"], s["valeur_max"]
+            hors_plage = (vmin is not None and c["valeur"] < float(vmin)) or (vmax is not None and c["valeur"] > float(vmax))
+            if not hors_plage:
+                continue
+            motif = f"[PONT] {c['equipement_id']} · {c['metric']} = {c['valeur']} hors plage [{vmin if vmin is not None else '-∞'} ; {vmax if vmax is not None else '+∞'}]"
+            # Idempotence par PRÉFIXE (équipement · métrique) : la valeur du relevé change
+            # d'un appel à l'autre, une égalité de motif exact créerait un doublon à chaque
+            # dépassement. Une seule alerte ouverte par (équipement, métrique, seuil).
+            prefix = f"[PONT] {c['equipement_id']} · {c['metric']} %"
+            ouvert = db.scalar("SELECT COUNT(*) FROM andon_signals WHERE statut != 'RESOLU' AND motif LIKE ?", (prefix,))
+            if ouvert:
+                continue  # idempotent : pas de duplication tant que l'alerte n'est pas résolue
+            db.execute("INSERT INTO andon_signals (id, atelier, niveau, motif, signal_par, statut, date_signal) VALUES (?,?,?,?,?,?,?)",
+                       (db.next_num("AND", "andon_signals"),
+                        db.scalar("SELECT atelier FROM equipements WHERE id=?", (c["equipement_id"],)) or "A1",
+                        s["niveau"] or "ORANGE", motif, "PONT-collecteur", "OUVERT", date.today().isoformat()))
+            alertes.append(motif)
+    db.log(user["username"] if user else "collecteur-terrain", "TELEMETRY", details=f"{len(clean)} relevés, {len(alertes)} alerte(s)")
+    return {"ingeres": len(clean), "alertes_creees": len(alertes), "alertes": alertes}
+
+
+@router.get("/mes/predictive")
+def mes_predictive(request: Request):
+    """Maintenance prévisionnelle DÉTERMINISTE (aucune prédiction IA) : pour chaque équipement
+    en service, heures de marche cumulées (timeline d'états) depuis la dernière clôture de
+    maintenance, comparées au seuil « heures_entre_maintenance » déclaré sur l'équipement."""
+    db: DB = request.app.state.db
+    require(db, request, "equipements")
+    equipements = db.rows("SELECT id, designation, atelier, heures_entre_maintenance FROM equipements WHERE etat IN ('EN_SERVICE','INSTALLÉ')")
+    dues = []
+    for e in equipements:
+        seuil = float(e["heures_entre_maintenance"] or 0)
+        if seuil <= 0:
+            continue
+        derniere = db.scalar("SELECT MAX(date_cloture) FROM maintenance_work_orders WHERE equipement_id=? AND statut='TERMINE'", (e["id"],))
+        depuis = derniere or "2000-01-01"
+        minutes = db.scalar("SELECT COALESCE(SUM(duree_min),0) FROM machine_statuses "
+                            "WHERE equipement_id=? AND statut='MARCHE' AND date_debut >= ?", (e["id"], depuis)) or 0
+        heures = float(minutes) / 60.0
+        if heures >= seuil:
+            dues.append({"equipement_id": e["id"], "designation": e["designation"], "atelier": e["atelier"],
+                         "heures_marche": round(heures, 1), "seuil_heures": seuil,
+                         "derniere_maintenance": derniere, "depassement_pct": round((heures / seuil - 1) * 100, 1)})
+    dues.sort(key=lambda x: -x["depassement_pct"])
+    return {"equipements_surveilles": sum(1 for e in equipements if float(e["heures_entre_maintenance"] or 0) > 0),
+            "maintenances_dues": dues,
+            "note": "Règle transparente : heures de marche (timeline d'états) vs seuil déclaré. Ce n'est ni un MTBF ni une prédiction statistique."}
+
+
+@router.get("/mes/terrain")
+def mes_terrain(request: Request):
+    """Tableau de bord du pont terrain : derniers relevés, alertes Andon auto (PONT),
+    état actuel des machines, seuils actifs, maintenances dues."""
+    db: DB = request.app.state.db
+    require(db, request, "equipements")
+    relevés = db.rows("SELECT t.equipement_id, e.designation, t.metric, t.valeur, t.unite, t.source, t.horodatage "
+                      "FROM telemetry_readings t LEFT JOIN equipements e ON e.id=t.equipement_id "
+                      "ORDER BY t.horodatage DESC, t.id DESC LIMIT 50")
+    alertes_ouvertes = db.rows("SELECT id, atelier, niveau, motif, date_signal FROM andon_signals "
+                               "WHERE motif LIKE '[PONT]%' AND statut != 'RESOLU' ORDER BY date_signal DESC LIMIT 20")
+    n_alertes = db.scalar("SELECT COUNT(*) FROM andon_signals WHERE motif LIKE '[PONT]%' AND statut != 'RESOLU'")
+    n_seuils = db.scalar("SELECT COUNT(*) FROM telemetry_thresholds WHERE COALESCE(actif,1)=1")
+    n_releves_24h = db.scalar("SELECT COUNT(*) FROM telemetry_readings WHERE horodatage >= datetime('now', '-1 day')")
+    etats = db.rows("SELECT m.equipement_id, e.designation, e.atelier, m.statut, m.date_debut, m.heure_debut, m.duree_min "
+                    "FROM machine_statuses m LEFT JOIN equipements e ON e.id=m.equipement_id "
+                    "WHERE m.id IN (SELECT MAX(id) FROM machine_statuses GROUP BY equipement_id) ORDER BY e.designation")
+    pred = mes_predictive(request)
+    return {"n_releves_24h": n_releves_24h, "n_seuils_actifs": n_seuils, "n_alertes_ouvertes": n_alertes,
+            "derniers_releves": relevés, "alertes_ouvertes": alertes_ouvertes, "etats_machines": etats,
+            "maintenances_dues": pred["maintenances_dues"],
+            "note": "Surveillance déterministe par seuils. Aucune prédiction IA n'est revendiquée."}
+
+
 @router.get("/i5/carbon")
 def i5_carbon(request: Request, jours: int = 90):
     """Énergie & carbone par atelier (Industrie 5.0 — durabilité). Facteur CO2 paramétrable
@@ -1391,6 +1553,20 @@ def _after_write(db: DB, model: str, item_id: str, data: dict, user: dict) -> No
                 else:
                     db.execute("INSERT INTO journal_entries (compte, libelle, debit, credit, ref_type, ref_id, user) VALUES (?,?,?,?,?,?,?)",
                                (compte, lib, debit, credit, "facture", item_id, user["username"]))
+    if model == "machine_statuses":
+        # v10.0 PONT : durée automatique de la plage d'état (pattern free-mes pro_feedback_hours —
+        # le résultat n'est jamais saisi à la main).
+        row = db.rows("SELECT date_debut, heure_debut, date_fin, heure_fin, duree_min FROM machine_statuses WHERE id=?", (item_id,))
+        if row:
+            d1, h1, d2, h2 = row[0]["date_debut"], row[0]["heure_debut"] or "00:00", row[0]["date_fin"], row[0]["heure_fin"] or "00:00"
+            if d1 and d2:
+                try:
+                    t1 = datetime.fromisoformat(f"{d1}T{h1}:00"[:19])
+                    t2 = datetime.fromisoformat(f"{d2}T{h2}:00"[:19])
+                    minutes = int((t2 - t1).total_seconds() // 60)
+                    db.execute("UPDATE machine_statuses SET duree_min=? WHERE id=?", (max(0, minutes), item_id))
+                except ValueError:
+                    pass
     if model == "risques":
         row = db.rows("SELECT probabilite, impact FROM risques WHERE id=?", (item_id,))
         if row:

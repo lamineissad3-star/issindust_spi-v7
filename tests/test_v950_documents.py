@@ -24,10 +24,12 @@ import unittest
 from app.config import Config, Paths
 
 _TEST_HOME = tempfile.TemporaryDirectory(prefix="issindust-v950-")
-os.environ.setdefault("ISSINDUST_DATA_DIR", _TEST_HOME.name)
+# NB : ne PAS fixer ISSINDUST_DATA_DIR ici (cf. test_24 de test_ultra_operational) ;
+# la base de cette suite est isolée via Config.PATHS dans setUpClass.
 Config.PATHS = Paths(base=_TEST_HOME.name)
 
 from fastapi.testclient import TestClient
+from app.db import DB
 from app.main import app
 from app.models import MODELS, MODULE_LABELS
 
@@ -35,6 +37,10 @@ from app.models import MODELS, MODULE_LABELS
 class DocumentsV950Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # Base fraîche propre à cette suite (isolation inter-suites : Config.PATHS
+        # est (re)fixé ici, cf. test_v100_pont — les imports de modules s'écrasent).
+        Config.PATHS = Paths(base=_TEST_HOME.name)
+        app.state.db = DB()
         cls.client = TestClient(app, raise_server_exceptions=False)
         r = cls.client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
         if r.status_code != 200:
@@ -264,7 +270,7 @@ class DocumentsV950Tests(unittest.TestCase):
     def test_12_version_9_5_0(self):
         h = self.client.get("/health")
         self.assertEqual(h.status_code, 200)
-        self.assertEqual(h.json()["version"], "9.5.0")
+        self.assertEqual(h.json()["version"], Config.VERSION)
 
     def test_13_endpoints_sans_auth_401(self):
         self.client.cookies.clear()

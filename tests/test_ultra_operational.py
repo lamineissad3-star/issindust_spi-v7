@@ -20,6 +20,7 @@ _TEST_HOME = tempfile.TemporaryDirectory(prefix="issindust-spi-tests-")
 Config.PATHS = Paths(base=_TEST_HOME.name)
 
 from fastapi.testclient import TestClient
+from app.db import DB
 from app.main import app
 from app.engines import (
     MoteurABC, MoteurBATNA, MoteurBreakeven, MoteurCarbone, MoteurCashflow,
@@ -32,6 +33,10 @@ from app.security import guard
 class UltraOperationalTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # Base fraîche propre à cette suite (isolation inter-suites : Config.PATHS
+        # est (re)fixé ici, cf. test_v100_pont — les imports de modules s'écrasent).
+        Config.PATHS = Paths(base=_TEST_HOME.name)
+        app.state.db = DB()
         cls.client = TestClient(app, raise_server_exceptions=False)
         # Vérifie le parcours de première connexion et le verrouillage effectif.
         response = cls.client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
@@ -61,7 +66,7 @@ class UltraOperationalTests(unittest.TestCase):
     def test_01_health_headers_and_session_cookie(self):
         response = self.client.get("/health")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["codename"], "TAKT")
+        self.assertEqual(response.json()["codename"], Config.CODENAME)  # v10.0 : codename dynamique
         self.assertEqual(response.json()["version"], Config.VERSION)  # v9.5.0 : version dynamique
         for header in ("content-security-policy", "x-content-type-options", "x-frame-options", "referrer-policy"):
             self.assertIn(header, response.headers)
@@ -264,7 +269,7 @@ class UltraOperationalTests(unittest.TestCase):
         self.assertIn(".andon-resolve", js)
         self.assertIn(".line-remove", js)
         html = Path("app/static/index.html").read_text(encoding="utf-8")
-        self.assertIn(f"ISSINDUST-SPI v{Config.VERSION} TAKT", html)  # v9.5.0 : version dynamique
+        self.assertIn(f"ISSINDUST-SPI v{Config.VERSION} {Config.CODENAME}", html)  # v10.0 : dynamique  # v9.5.0 : version dynamique
         self.assertNotIn("v7.0 NEXUS", html)
         self.assertIn("table-pagination", js)
         self.assertIn("btn-menu", js)

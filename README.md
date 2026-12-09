@@ -1,4 +1,4 @@
-# ISSINDUST-SPI v9.5.0 « TAKT »
+# ISSINDUST-SPI v10.0.0 « PONT »
 
 Système de Pilotage Industriel web local pour ISSINDUST — transformation de verre plat, Béjaïa, Algérie.
 
@@ -80,3 +80,9 @@ La suite `tests/test_ultra_operational.py` couvre notamment les routes des modè
   Service GDS, Service Opérations Méthodes Production, Service Gestion d'Actifs, Service MQHSE),
   intégration des 5 documents commerciaux (BR/BL/BV/Facture pro-format/Facture — impression incluse),
   pipeline commercial pondéré, demandes d'achat, indicateurs GDS — voir [DOCUMENTS_COMMERCIAUX.md](docs/DOCUMENTS_COMMERCIAUX.md)
+- **v10.0.0 « PONT »** : couche terrain Python — télémétrie machines (`POST /api/mes/telemetry` par
+  session ou clé API), seuils → Andon automatique idempotent, timeline d'états machines (durée auto),
+  maintenance prévisionnelle **déterministe** (heures de marche vs seuil — pas une prédiction IA),
+  collecteur terrain `tools/collecteur_terrain.py` (branchement réel : pymodbus / OPC UA documentés),
+  vue « Pont terrain », 14 index SQLite + `PRAGMA optimize`,
+  [analyse d'architecture et cartographie des 24 dépôts](docs/ARCHITECTURE_EVOLUTION.md)

@@ -2,6 +2,71 @@
 
 Format : Keep a Changelog (conventions usuelles). Versionnement sémantique.
 
+## [10.0.0] — PONT (couche terrain : télémétrie machines, Andon automatique, maintenance prévisionnelle déterministe)
+
+> Réponse concrète à la proposition d'architecture MES multi-langages : rester
+> sur la stack Python/FastAPI/SQLite (adaptée au matériel et à Linux Mint) et
+> livrer la **couche terrain Python** — le pont entre les machines et le pilotage.
+> Analyse complète et cartographie des 24 dépôts fournis : [docs/ARCHITECTURE_EVOLUTION.md](docs/ARCHITECTURE_EVOLUTION.md).
+
+### Ajouté — télémétrie & couche terrain (3 nouveaux modèles, module Service Gestion d'Actifs)
+- **États machines** (`machine_statuses`, série MST) : timeline MARCHE / ARRÊT / RÉGLAGE / MAINTENANCE /
+  PANNE / ATTENTE_MP par équipement, avec **durée calculée automatiquement** à l'enregistrement
+  (pattern `free-mes` `dv_machinery_status` / `pro_hours_reporting`).
+- **Relevés télémétrie** (`telemetry_readings`, série TEL, non éditables, suppression interdite 409) :
+  équipement, métrique, valeur (nombre fini validé), unité, source COLLECTEUR/SAISIE/SIMULATION,
+  horodatage ISO normalisé.
+- **Seuils de surveillance** (`telemetry_thresholds`, série SEU) : plage min/max par (équipement, métrique),
+  niveau JAUNE/ORANGE/ROUGE, activation booléenne.
+- `equipements.heures_entre_maintenance` : seuil de maintenance prévisionnelle (migration automatique).
+
+### Ajouté — API pont terrain
+- `POST /api/mes/telemetry` : ingestion par **lots ≤ 1000 relevés**, authentification **session OU clé API**
+  (en-tête `X-API-Key` ou `Authorization: Bearer`) — pensée pour un collecteur headless sans session.
+  Validation stricte : équipement existant (400), valeur finie, horodatage ISO. **Dépassement de seuil →
+  signal Andon automatique** `[PONT] …`, **idempotent par préfixe (équipement · métrique)** : une seule
+  alerte ouverte tant qu'elle n'est pas résolue, même si chaque relevé a une valeur différente.
+- `POST /api/admin/terrain-key` (rôle ADMIN) : génère une clé API collecteur (`secrets.token_urlsafe`),
+  stockée **uniquement en SHA-256** (`terrain_api_key_hash`), affichée une seule fois.
+- `GET /api/mes/predictive` : **maintenance prévisionnelle DÉTERMINISTE** — heures de marche cumulées
+  (timeline d'états) depuis la dernière clôture vs seuil déclaré, triées par dépassement %. L'API
+  documente honnêtement sa règle : *« Ce n'est ni un MTBF ni une prédiction statistique. »*
+- `GET /api/mes/terrain` : tableau de bord du pont — relevés 24 h, seuils, alertes Andon ouvertes,
+  derniers états par machine, derniers relevés, maintenances dues.
+
+### Ajouté — collecteur terrain
+- **`tools/collecteur_terrain.py`** : CLI autonome (`--demo EQP-… --api-key CLE` ou `--csv fichier
+  --api-key CLE`), lots de 200, en-tête `X-API-Key`. La docstring documente le branchement réel aux
+  automates via **pymodbus** (Modbus) et **opcua/opcua-asyncio** (OPC UA).
+
+### Ajouté — frontend
+- Vue **« Pont terrain (machines) »** sous Service Gestion d'Actifs : KPI (relevés 24 h, seuils, alertes,
+  maintenances dues), tables états machines / alertes Andon / maintenance prévisionnelle (dépassement %) /
+  derniers relevés, génération de clé API collecteur (ADMIN, affichage one-time).
+
+### Performance — SQLite
+- **14 index de performance** ciblés : mouvements de stock (article, date, référence), audit chaîné
+  (ts, entité), sessions (expiration), journal, factures (statut), Andon (statut), OEE (atelier+date),
+  télémétrie (équipement+horodatage, métrique+horodatage), états machines (équipement), seuils
+  (équipement+métrique).
+- `PRAGMA optimize` après création des tables.
+
+### Corrigé
+- Idempotence Andon : la détection d'alerte ouverte se fait par **préfixe** `[PONT] {équipement} · {métrique}`
+  et non par égalité de motif — le motif détaillé contient la valeur du relevé, qui change à chaque mesure,
+  ce qui créait un doublon à chaque dépassement.
+- Binding SQLite à 1 paramètre dans le hook d'Andon (`(c["equipement_id"],)` — la chaîne nue était
+  interprétée comme une suite de bindings).
+- Isolation des suites de tests : chaque suite crée sa propre base fraîche dans `setUpClass`
+  (les trois suites s'exécutent désormais **en un seul processus**, 52 tests).
+
+### Tests
+- `tests/test_v100_pont.py` : **13 tests** (identité, registre, ingestion par clé API, refus sans auth,
+  payloads invalides 400, seuil→Andon idempotent, durée d'état automatique + énumère strict,
+  maintenance prévisionnelle, vue terrain, garde suppression, clé non stockée en clair).
+- **52/52 PASS** (13 PONT + 26 ultra-opérationnels + 13 documents) en un seul processus ;
+  smoke serveur réel 11/11.
+
 ## [9.5.0] — TAKT (renommage des services, documents commerciaux, pipeline & GDS)
 
 ### Renommage des modules (7)

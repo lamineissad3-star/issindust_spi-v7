@@ -108,8 +108,28 @@ class DB:
             stmts.append(f"CREATE TABLE IF NOT EXISTS {model} (id TEXT PRIMARY KEY, {', '.join(cols)}{audit})")
         for s in stmts:
             self.conn.execute(s)
+        # v10.0 PONT : index de performance sur les colonnes chaudes (requêtes fréquentes :
+        # mouvements, audit chaîné, journal, sessions, télémétrie, timeline machines).
+        for idx in (
+            "CREATE INDEX IF NOT EXISTS idx_mvt_article ON mouvements_stock(article_id)",
+            "CREATE INDEX IF NOT EXISTS idx_mvt_created ON mouvements_stock(created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_mvt_reference ON mouvements_stock(reference)",
+            "CREATE INDEX IF NOT EXISTS idx_logs_ts ON logs(ts)",
+            "CREATE INDEX IF NOT EXISTS idx_logs_entity ON logs(entity, entity_id)",
+            "CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at)",
+            "CREATE INDEX IF NOT EXISTS idx_journal_ref ON journal_entries(ref_type, ref_id)",
+            "CREATE INDEX IF NOT EXISTS idx_factures_statut ON factures(statut)",
+            "CREATE INDEX IF NOT EXISTS idx_andon_statut ON andon_signals(statut)",
+            "CREATE INDEX IF NOT EXISTS idx_oee_atelier_date ON oee_logs(atelier, date_releve)",
+            "CREATE INDEX IF NOT EXISTS idx_telemetry_equip_ts ON telemetry_readings(equipement_id, horodatage)",
+            "CREATE INDEX IF NOT EXISTS idx_telemetry_metric ON telemetry_readings(metric, horodatage)",
+            "CREATE INDEX IF NOT EXISTS idx_mstat_equip ON machine_statuses(equipement_id)",
+            "CREATE INDEX IF NOT EXISTS idx_seuils_equip ON telemetry_thresholds(equipement_id, metric)",
+        ):
+            self.conn.execute(idx)
         self._migrate()
         self.conn.commit()
+        self.conn.execute("PRAGMA optimize")
 
     def _migrate(self) -> None:
         """Migrations incrémentales (v7 -> v8) sans casser les bases existantes."""
@@ -121,6 +141,10 @@ class DB:
         qc_cols = {r["name"] for r in self.rows("PRAGMA table_info(quality_controls)")}
         if qc_cols and "statut" not in qc_cols:
             self.conn.execute("ALTER TABLE quality_controls ADD COLUMN statut TEXT DEFAULT 'OUVERT'")
+        # v10.0 PONT : nouvel indicateur de maintenance prévisionnelle sur les équipements existants.
+        eq_cols = {r["name"] for r in self.rows("PRAGMA table_info(equipements)")}
+        if eq_cols and "heures_entre_maintenance" not in eq_cols:
+            self.conn.execute("ALTER TABLE equipements ADD COLUMN heures_entre_maintenance REAL DEFAULT 0")
 
     def seed(self) -> None:
         if self.scalar("SELECT COUNT(*) FROM utilisateurs") == 0:

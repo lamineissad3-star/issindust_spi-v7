@@ -397,6 +397,51 @@ MODELS: dict[str, dict] = {
             "cout_maintenance_annuel": FIELD("Maintenance annuelle DA", "number", step=1000, default=0),
             "duree_vie_ans": FIELD("Durée vie années", "number", step=1, default=5),
             "garantie_mois": FIELD("Garantie mois", "number", step=1, default=12),
+            "heures_entre_maintenance": FIELD("Heures entre maintenances", "number", step=50, default=0),
+            "observations": FIELD("Observations", "textarea"),
+        },
+    },
+    # v10.0 PONT — couche terrain : historique d'états des machines (pattern free-mes
+    # dv_machinery_status / pro_feedback_status : timeline MARCHE/ARRÊT/PANNE par machine).
+    "machine_statuses": {
+        "module": "equipements", "naming": "MST", "label": "États machines (timeline)", "icon": "🕰️",
+        "title_field": "id",
+        "fields": {
+            "equipement_id": FIELD("Équipement", "ref", ref_model="equipements", required=True),
+            "statut": FIELD("État", "combo", ["MARCHE", "ARRET", "REGLAGE", "MAINTENANCE", "PANNE", "ATTENTE_MP"], default="MARCHE", required=True),
+            "date_debut": FIELD("Début (date)", "date", required=True),
+            "heure_debut": FIELD("Début (heure)", default="08:00"),
+            "date_fin": FIELD("Fin (date)", "date"),
+            "heure_fin": FIELD("Fin (heure)"),
+            "duree_min": FIELD("Durée (min)", "number", step=1, default=0),
+            "operateur": FIELD("Opérateur"),
+            "observations": FIELD("Observations", "textarea"),
+        },
+    },
+    # v10.0 PONT — télémétrie : relevés remontés par le collecteur terrain (Python) ou saisis.
+    "telemetry_readings": {
+        "module": "equipements", "naming": "TEL", "label": "Télémétrie machines", "icon": "📡",
+        "title_field": "id", "no_edit": True,
+        "fields": {
+            "equipement_id": FIELD("Équipement", "ref", ref_model="equipements", required=True),
+            "metric": FIELD("Mesure (ex. temperature_four_C)", required=True),
+            "valeur": FIELD("Valeur", "number", step=0.1, required=True),
+            "unite": FIELD("Unité"),
+            "source": FIELD("Source", "combo", ["COLLECTEUR", "SAISIE", "SIMULATION"], default="COLLECTEUR"),
+            "horodatage": FIELD("Horodatage (AAAA-MM-JJ HH:MM:SS)"),
+        },
+    },
+    # v10.0 PONT — seuils de surveillance : dépassement => signal Andon automatique (déterministe).
+    "telemetry_thresholds": {
+        "module": "equipements", "naming": "SEU", "label": "Seuils de surveillance", "icon": "🎚️",
+        "title_field": "id",
+        "fields": {
+            "equipement_id": FIELD("Équipement", "ref", ref_model="equipements", required=True),
+            "metric": FIELD("Mesure surveillée", required=True),
+            "valeur_min": FIELD("Valeur minimale", "number", step=0.1),
+            "valeur_max": FIELD("Valeur maximale", "number", step=0.1),
+            "niveau": FIELD("Niveau Andon", "combo", ["JAUNE", "ORANGE", "ROUGE"], default="ORANGE"),
+            "actif": FIELD("Actif", "bool", default=1),
             "observations": FIELD("Observations", "textarea"),
         },
     },

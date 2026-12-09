@@ -138,6 +138,7 @@ function buildNav() {
     }
     if (mod === "equipements") {
       g.innerHTML += `<button class="nav-item" data-route="m/asset_operations_view"><span class="nav-ico">🛠️</span>Fiabilité & ordres maintenance</button>`;
+      g.innerHTML += `<button class="nav-item" data-route="m/mes_terrain_view"><span class="nav-ico">📡</span>Pont terrain (machines)</button>`;
     }
     if (mod === "production") {
       g.innerHTML += `<button class="nav-item" data-route="m/mes_andon_view"><span class="nav-ico">🚨</span>Board Andon</button>`;
@@ -178,6 +179,7 @@ async function route() {
     else if (h === "m/daily_management_view") await renderDailyManagement(c);
     else if (h === "m/management_scorecard_view") await renderScorecard(c);
     else if (h === "m/asset_operations_view") await renderAssetOperations(c);
+    else if (h === "m/mes_terrain_view") await renderTerrain(c);
     else if (h === "m/ventes_pipeline_view") await renderPipeline(c);
     else if (h === "m/stocks_indicateurs_view") await renderIndicateursGds(c);
     else if (h === "m/finance_view") await renderFinance(c);
@@ -857,6 +859,7 @@ function renderPalette(q) {
     ["m/ventes_pipeline_view", "Pipeline commercial pondéré", "🎯", "Service Commercial"],
     ["m/stocks_indicateurs_view", "Indicateurs GDS", "📦", "Service GDS"],
     ["m/asset_operations_view", "Fiabilité actifs & ordres maintenance", "🛠️", "Équipements"],
+    ["m/mes_terrain_view", "Pont terrain — télémétrie machines", "📡", "Équipements"],
     ["m/i5_development_view", "Parcours de formation & développement", "🎓", "Industrie 5.0"],
     ["m/daily_management_view", "Revue quotidienne SQCDP", "🧭", "Pilotage"],
     ["m/management_scorecard_view", "Scorecard stratégique Hoshin / OKR", "🎯", "Pilotage"]];
@@ -948,6 +951,57 @@ async function renderFinance(c) {
         ${plan.journal.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Compte</th><th>Libellé</th><th>Débit</th><th>Crédit</th></tr></thead>
         <tbody>${plan.journal.map((j) => `<tr><td>${esc(j.date_ecriture)}</td><td><span class="badge info">${esc(j.compte)}</span></td><td>${esc(j.libelle)}</td><td class="num">${fmtDA(j.debit)}</td><td class="num">${fmtDA(j.credit)}</td></tr>`).join("")}</tbody></table></div>` : `<p style="color:var(--i-muted)">Aucune écriture — les écritures se créent à l'émission des factures.</p>`}</div>
     </div>`;
+}
+
+/* ================= v10.0 PONT — COUCHE TERRAIN (télémétrie machines) ================= */
+async function renderTerrain(c) {
+  const d = await api("/mes/terrain");
+  const etatCls = { MARCHE: "ok", ARRET: "", REGLAGE: "info", MAINTENANCE: "warn", PANNE: "bad", ATTENTE_MP: "warn" };
+  const isAdmin = (state.me.role || "") === "ADMIN";
+  c.innerHTML = `
+    <div class="page-head"><h2>📡 Pont terrain — machines & télémétrie</h2><span class="spacer"></span>
+      ${isAdmin ? `<button class="btn btn-sm" id="terrain-key">🔑 Clé API collecteur</button>` : ""}</div>
+    <div class="card" style="margin-bottom:12px"><p style="margin:0;color:var(--i-muted);font-size:12px">
+      Couche « terrain » : le collecteur Python (<code>tools/collecteur_terrain.py</code>) pousse les relevés machines
+      vers <code>POST /api/mes/telemetry</code> avec la clé API. Chaque seuil actif dépassé crée automatiquement un signal
+      Andon (déterministe — surveillance par seuils, pas de prédiction IA). La maintenance prévisionnelle compare les
+      heures de marche cumulées au seuil déclaré par équipement.</p></div>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-label">Relevés (24 h)</div><div class="kpi-value">${d.n_releves_24h}</div></div>
+      <div class="kpi"><div class="kpi-label">Seuils actifs</div><div class="kpi-value">${d.n_seuils_actifs}</div></div>
+      <div class="kpi ${d.n_alertes_ouvertes ? "bad" : "ok"}"><div class="kpi-label">Alertes PONT ouvertes</div><div class="kpi-value">${d.n_alertes_ouvertes}</div></div>
+      <div class="kpi"><div class="kpi-label">Maintenances dues (heures marche)</div><div class="kpi-value">${d.maintenances_dues.length}</div></div>
+    </div>
+    <div class="card"><h3>🕰️ État actuel des machines (dernier état déclaré)</h3>
+      <div class="table-wrap"><table><thead><tr><th>Équipement</th><th>Atelier</th><th>État</th><th>Depuis</th><th>Durée (min)</th></tr></thead>
+      <tbody>${d.etats_machines.map((m) => `<tr><td><b>${esc(m.equipement_id)}</b> — ${esc(m.designation || "")}</td><td>${esc(m.atelier || "")}</td>
+        <td><span class="badge ${etatCls[m.statut] || ""}">${esc(m.statut || "")}</span></td>
+        <td>${esc(m.date_debut || "")} ${esc(m.heure_debut || "")}</td><td class="num">${m.duree_min ?? ""}</td></tr>`).join("") || `<tr><td colspan="5" style="color:var(--i-muted)">Aucun état déclaré — alimentez le module « États machines »</td></tr>`}</tbody></table></div></div>
+    <div class="card"><h3>🚨 Alertes Andon automatiques (pont terrain)</h3>
+      <div class="table-wrap"><table><thead><tr><th>ID</th><th>Atelier</th><th>Niveau</th><th>Motif</th><th>Date</th></tr></thead>
+      <tbody>${d.alertes_ouvertes.map((a) => `<tr><td><b>${esc(a.id)}</b></td><td>${esc(a.atelier)}</td>
+        <td><span class="badge ${a.niveau === "ROUGE" ? "bad" : "warn"}">${esc(a.niveau)}</span></td>
+        <td>${esc(a.motif)}</td><td>${esc(a.date_signal)}</td></tr>`).join("") || `<tr><td colspan="5" style="color:var(--i-ok)">Aucune alerte ouverte ✔</td></tr>`}</tbody></table></div></div>
+    <div class="card"><h3>🔧 Maintenance prévisionnelle (heures de marche vs seuil déclaré)</h3>
+      <div class="table-wrap"><table><thead><tr><th>Équipement</th><th>Atelier</th><th>Heures marche</th><th>Seuil</th><th>Dépassem.</th><th>Dernière maintenance</th></tr></thead>
+      <tbody>${d.maintenances_dues.map((m) => `<tr><td><b>${esc(m.equipement_id)}</b> — ${esc(m.designation)}</td><td>${esc(m.atelier || "")}</td>
+        <td class="num">${m.heures_marche}</td><td class="num">${m.seuil_heures}</td>
+        <td class="num" style="color:var(--i-danger)"><b>+${m.depassement_pct} %</b></td><td>${esc(m.derniere_maintenance || "—")}</td></tr>`).join("") || `<tr><td colspan="6" style="color:var(--i-ok)">Aucune maintenance en dépassement ✔</td></tr>`}</tbody></table></div></div>
+    <div class="card"><h3>📡 Derniers relevés télémétrie</h3>
+      <div class="table-wrap"><table><thead><tr><th>Horodatage</th><th>Équipement</th><th>Mesure</th><th>Valeur</th><th>Unité</th><th>Source</th></tr></thead>
+      <tbody>${d.derniers_releves.map((r) => `<tr><td>${esc(r.horodatage || "")}</td><td><b>${esc(r.equipement_id)}</b> — ${esc(r.designation || "")}</td>
+        <td>${esc(r.metric)}</td><td class="num"><b>${r.valeur}</b></td><td>${esc(r.unite || "")}</td>
+        <td><span class="badge info">${esc(r.source || "")}</span></td></tr>`).join("") || `<tr><td colspan="6" style="color:var(--i-muted)">Aucun relevé — lancez le collecteur : <code>python tools/collecteur_terrain.py --demo</code></td></tr>`}</tbody></table></div></div>
+    <div id="terrain-key-result"></div>`;
+  if (isAdmin && $("#terrain-key")) $("#terrain-key").onclick = async () => {
+    if (!confirm("Générer une nouvelle clé API pour le collecteur terrain ? (l'ancienne clé cesse de fonctionner)")) return;
+    try {
+      const r = await api("/admin/terrain-key", { method: "POST" });
+      $("#terrain-key-result").innerHTML = `<div class="card"><h3>🔑 Clé API terrain (à conserver maintenant — plus jamais affichée)</h3>
+        <p><code style="font-size:14px;user-select:all">${esc(r.api_key)}</code></p>
+        <p style="color:var(--i-muted);font-size:12px">Utilisation : <code>python tools/collecteur_terrain.py --demo EQP-… --api-key CETTE_CLE</code></p></div>`;
+    } catch (e) { toast(e.message, "err"); }
+  };
 }
 
 /* ================= v9.5.0 — PIPELINE COMMERCIAL & INDICATEURS GDS ================= */
