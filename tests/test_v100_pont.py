@@ -64,8 +64,8 @@ class PontV100Tests(unittest.TestCase):
 
     def test_01_version_codename(self):
         h = self.client.get("/health").json()
-        self.assertEqual(h["version"], "10.0.0")
-        self.assertEqual(h["codename"], "PONT")
+        self.assertEqual(h["version"], Config.VERSION)
+        self.assertEqual(h["codename"], Config.CODENAME)
 
     def test_02_nouveaux_modeles(self):
         for m in ("machine_statuses", "telemetry_readings", "telemetry_thresholds"):

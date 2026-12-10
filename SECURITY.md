@@ -35,9 +35,13 @@ the-book-of-secret-knowledge, Awesome-Hacking (patterns uniquement — aucun cod
 # 1. Vérifier l'intégrité du journal d'audit (Command Center → 🛡 Intégrité audit, ou :)
 curl -s http://127.0.0.1:8787/api/admin/audit-verify   # (avec cookie de session admin)
 
-# 2. Sauvegarder puis vérifier la signature
+# 2. Sauvegarder puis vérifier le manifeste de contrôle
+#    NB (v10.1) : le .sha256 est un HACHAGE de vérification, pas une signature
+#    cryptographique. La copie manuelle doit se faire serveur ARRÊTÉ (sinon le
+#    fichier -wal contient des écritures non consolidées absentes de la copie).
+pkill -f run_issindust ; sleep 2
 cp ~/ISSINDUST_DATA/issindust_v7.db ~/ISSINDUST_DATA/backups/manual.db
-cd ~/ISSINDUST_DATA/backups && sha256sum -c manual.db.sha256
+cd ~/ISSINDUST_DATA/backups && sha256sum manual.db > manual.db.sha256 && sha256sum -c manual.db.sha256
 
 # 3. Restaurer une sauvegarde (serveur arrêté)
 pkill -f run_issindust ; cp ~/ISSINDUST_DATA/backups/backup_XXXX.db ~/ISSINDUST_DATA/issindust_v7.db

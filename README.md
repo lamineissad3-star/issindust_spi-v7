@@ -1,4 +1,4 @@
-# ISSINDUST-SPI v10.0.0 « PONT »
+# ISSINDUST-SPI v10.1.0 « BLINDAGE »
 
 Système de Pilotage Industriel web local pour ISSINDUST — transformation de verre plat, Béjaïa, Algérie.
 
@@ -9,8 +9,8 @@ Refonte architecturale inspirée de quatre référentiels open source (patterns 
 
 - **Backend** : Python 3.10+, FastAPI, SQLite (WAL, multi-thread sécurisé par verrou)
 - **Frontend** : SPA vanilla (zéro dépendance, 100 % hors-ligne), SVG natif, thème clair/sombre, interface responsive mobile/tablette, pagination par modèle
-- **Sécurité v8 SENTINEL** : PBKDF2-HMAC-SHA256 (260 000 itérations), sessions HttpOnly SameSite=Strict, verrouillage anti-bruteforce (5 échecs → 15 min), changement de mot de passe initial **obligatoire** (bloquant serveur), en-têtes CSP/DENY/nosniff, **journal d'audit chaîné SHA-256** (falsification détectable), sauvegardes signées SHA-256 — voir [SECURITY.md](SECURITY.md) (modèle de menace STRIDE, mapping NIST CSF 2.0)
-- **Portée** : 34 modèles métier (registre `MODELS`), API FastAPI, audit trail chaîné, journal comptable simplifié (411 / 44571 / 70x), export CSV par modèle
+- **Sécurité v8 SENTINEL** : PBKDF2-HMAC-SHA256 (260 000 itérations), sessions HttpOnly SameSite=Strict, verrouillage anti-bruteforce (5 échecs → 15 min), changement de mot de passe initial **obligatoire** (bloquant serveur), en-têtes CSP/DENY/nosniff, **journal d'audit chaîné SHA-256** (falsification détectable), sauvegardes accompagnées d'un manifeste de contrôle SHA-256 (hachage de vérification, pas une signature cryptographique) — voir [SECURITY.md](SECURITY.md) (modèle de menace STRIDE, mapping NIST CSF 2.0)
+- **Portée** : 44 modèles métier (registre `MODELS`), API FastAPI, audit trail chaîné, journal comptable simplifié (411 / 44571 / 70x), export CSV par modèle
 - **Pilotage de direction** : revue quotidienne SQCDP priorisée, scorecard équilibrée (finance/flux/qualité/humain/durabilité), objectifs Hoshin/OKR avec responsables et preuves — voir [STRATEGIE_OPERATOIRE.md](docs/STRATEGIE_OPERATOIRE.md)
 - **Pilotage financier v8** : tableau de bord de gestion avec KPI et formules auditables (recouvrement, DSO, BFR, taux de service, taux de NC), seuil de rentabilité, sensibilité Tornado et Monte Carlo P10/P50/P90. Les objectifs et hypothèses doivent être validés par l'entreprise; voir la note de correspondance qualité, qui ne vaut pas avis ni certification.
 - **MES Lean + Industrie 5.0** : OEE/TRS calculé à partir des relevés (85 % indicatif, non universel), Board Andon, NC avec preuve, Pareto des arrêts, Takt time, ordres de travail maintenance traçables, matrice de compétences et énergie/carbone configurable. Le MTBF n'est pas affiché sans heures de fonctionnement fiables; le score fiabilité est heuristique, non prédictif.
@@ -69,7 +69,13 @@ Campagne de régression locale :
 python -m unittest discover -s tests -v
 ```
 
-La suite `tests/test_ultra_operational.py` couvre notamment les routes des modèles, le cycle utilisateur/permissions, les validations aux limites, les mouvements de stock, la clôture NC/maintenance avec preuve, les factures, les calculs métier, la scorecard stratégique, l'audit et les sauvegardes. Elle comprend 24 scénarios d'intégration et un passage Monte Carlo à 500 000 itérations. Résultats de la campagne en sandbox : 24/24 PASS.
+Quatre suites couvrent le logiciel : `tests/test_ultra_operational.py` (26 scénarios d'intégration dont un passage Monte Carlo à 500 000 itérations), `tests/test_v950_documents.py` (13), `tests/test_v100_pont.py` (13, couche terrain) et `tests/test_v101_blindage.py` (14, correctifs d'audit : contrôle d'accès, immutabilité, intégrité référentielle, atomicité). Résultats en sandbox : **66/66 PASS**. Vérifiez toujours le compte exact sur la version publiée.
+
+## Données de démonstration
+
+> Les fiches créées au premier lancement (risques types, capacités, plan financier 2027-2031, etc.) sont des
+> **EXEMPLES ET HYPOTHÈSES DE DÉMONSTRATION** — pas les chiffres réels d'ISSINDUST. Remplacez-les par vos données
+> avant toute décision ou présentation.
 
 ## Historique
 
@@ -80,6 +86,13 @@ La suite `tests/test_ultra_operational.py` couvre notamment les routes des modè
   Service GDS, Service Opérations Méthodes Production, Service Gestion d'Actifs, Service MQHSE),
   intégration des 5 documents commerciaux (BR/BL/BV/Facture pro-format/Facture — impression incluse),
   pipeline commercial pondéré, demandes d'achat, indicateurs GDS — voir [DOCUMENTS_COMMERCIAUX.md](docs/DOCUMENTS_COMMERCIAUX.md)
+- **v10.1.0 « BLINDAGE »** : correctifs issus d'un audit externe — contrôle d'accès télémétrie
+  (permissions + changement de mot de passe initial imposés), immutabilité `no_edit` imposée serveur,
+  lignes figées des documents commerciaux validés, intégrité référentielle à la suppression (409),
+  transactions atomiques (écriture + stock + journal + audit tout-ou-rien), index unique des références
+  de mouvements, comparaison de clé API à temps constant, horodatages fuseau convertis, états MARCHE
+  ouverts comptés, couverture stock par unité homogène, collecteur : clé par variable d'environnement
+  ou saisie masquée, harmonisation documentaire
 - **v10.0.0 « PONT »** : couche terrain Python — télémétrie machines (`POST /api/mes/telemetry` par
   session ou clé API), seuils → Andon automatique idempotent, timeline d'états machines (durée auto),
   maintenance prévisionnelle **déterministe** (heures de marche vs seuil — pas une prédiction IA),

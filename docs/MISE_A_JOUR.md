@@ -1,8 +1,8 @@
-# Mettre à jour ISSINDUST-SPI chez vous — v9.4.0 TAKT
+# Mettre à jour ISSINDUST-SPI chez vous — v10.1.0 BLINDAGE
 
 La base utilisateur est séparée du code. Le chemin historique reste `~/ISSINDUST_DATA/issindust_v7.db` si la variable `ISSINDUST_DATA_DIR` n'est pas définie. **Ne supprimez ni ne remplacez jamais `~/ISSINDUST_DATA` pendant l'installation du code.**
 
-> **État de publication :** la v9.4.0 est **publiée sur la branche principale `main` de ce dépôt** (vérifications : suite de l'expert 26/26 OK, non-régression 64/64 PASS, stress 88/88 PASS — 178/178). `git pull origin main` depuis votre clone local est donc la voie de mise à jour ; la procédure de sauvegarde ci-dessous reste obligatoire avant toute mise à jour.
+> **État de publication :** la v10.1.0 est **publiée sur la branche principale `main` de ce dépôt** (vérifications : 66/66 PASS sur les quatre suites de tests). `git pull origin main` depuis votre clone local est donc la voie de mise à jour ; la procédure de sauvegarde ci-dessous reste obligatoire avant toute mise à jour.
 
 ## 1. Arrêter et sauvegarder les données
 

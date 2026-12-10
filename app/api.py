@@ -282,8 +282,30 @@ def _opportunite_garde(db: DB, model: str, data: dict) -> None:
         raise HTTPException(400, "Opportunité : le montant estimé doit être positif ou nul.")
 
 
+def _referential_delete_garde(db: DB, model: str, item_id: str) -> None:
+    """v10.1 (audit P1-4) : intégrité référentielle générique. Une fiche référencée par
+    au moins une autre fiche (champ ref_model du registre) ne peut pas être supprimée —
+    on la désactive (champ actif) plutôt que de casser les documents liés (facture avec
+    client orphelin, etc.). L'examen porte sur les 44 modèles du registre."""
+    for other, spec in MODELS.items():
+        if other == model:
+            continue
+        for fname, fspec in spec["fields"].items():
+            if fspec.get("ref_model") != model:
+                continue
+            try:
+                n = db.scalar(f"SELECT COUNT(*) FROM {other} WHERE {fname}=?", (str(item_id),))
+            except sqlite3.OperationalError:
+                continue  # table non créée (modèle sans colonnes SQL)
+            if n:
+                raise HTTPException(409, f"Suppression refusée : {n} fiche(s) « {spec['label']} » "
+                                         f"référencent cet élément via « {fspec['label']} ». "
+                                         "Désactivez-le (champ actif) plutôt que de le supprimer.")
+
+
 def _delete_garde(db: DB, model: str, item_id: str) -> None:
     """Préserve la traçabilité comptable, stock et maintenance."""
+    _referential_delete_garde(db, model, item_id)
     if model == "maintenance_work_orders":
         raise HTTPException(409, "Ordre de travail tracé : suppression interdite. Annulez-le et ajoutez une note de justification.")
     if model == "training_actions" and db.scalar("SELECT statut FROM training_actions WHERE id=?", (str(item_id),)) == "TERMINE":
@@ -934,7 +956,11 @@ def _terrain_api_key_ok(db: DB, request: Request) -> bool:
     if not key:
         return False
     stored = db.scalar("SELECT value FROM settings WHERE key='terrain_api_key_hash'")
-    return bool(stored) and _hashlib.sha256(key.encode()).hexdigest() == stored
+    if not stored:
+        return False
+    import secrets as _secrets
+    # v10.1 (audit) : comparaison à temps constant.
+    return _secrets.compare_digest(_hashlib.sha256(key.encode()).hexdigest(), str(stored))
 
 
 @router.post("/admin/terrain-key")
@@ -958,15 +984,31 @@ def terrain_key(request: Request):
 @router.post("/mes/telemetry")
 def mes_telemetry(payload: dict, request: Request):
     """Ingestion de relevés machines (couche terrain). Auth : session OU clé API terrain.
+    v10.1 : une session utilisateur passe par les MÊMES règles que le reste de l'API —
+    changement de mot de passe initial imposé + permission can_create sur le module
+    équipements (l'ADMIN passe toujours). La clé API terrain reste limitée à CETTE
+    ingestion (elle n'ouvre aucune autre route).
     Chaque relevé est validé (équipement existant, valeur finie, horodatage ISO) puis, si un
     seuil actif est dépassé, un signal Andon est créé automatiquement — déterministe, jamais
-    dupliqué tant que l'alerte précédente n'est pas résolue."""
+    dupliqué tant que l'alerte précédente n'est pas résolue.
+    v10.1 : horodatages avec fuseau (ex. « +01:00 ») convertis en heure locale du serveur
+    avant stockage — le classement chronologique reste cohérent quel que soit l'émetteur."""
     db: DB = request.app.state.db
     try:
         user = current_user(db, request)
     except HTTPException:
         user = None
-    if user is None and not _terrain_api_key_ok(db, request):
+    if user is not None:
+        # v10.1 (audit P1) : une session ne contourne ni le changement de mot de passe
+        # obligatoire ni les permissions de module.
+        if user["must_change_pwd"]:
+            raise HTTPException(403, "Changement de mot de passe requis avant toute autre action")
+        if user["role"] != "ADMIN":
+            perm = db.scalar("SELECT can_create FROM user_permissions WHERE username=? AND module='equipements'",
+                             (user["username"],))
+            if not perm:
+                raise HTTPException(403, "Accès refusé : permission de création requise sur le module Gestion d'Actifs")
+    elif not _terrain_api_key_ok(db, request):
         raise HTTPException(401, "Session ou clé API terrain requise")
     releves = payload.get("releves")
     if not isinstance(releves, list) or not releves:
@@ -989,7 +1031,12 @@ def mes_telemetry(payload: dict, request: Request):
         horodatage = str(r.get("horodatage") or "").strip()
         if horodatage:
             try:
-                horodatage = datetime.fromisoformat(horodatage.replace("Z", "+00:00")).strftime("%Y-%m-%d %H:%M:%S")
+                dt = datetime.fromisoformat(horodatage.replace("Z", "+00:00"))
+                # v10.1 : horodatage conscient de son fuseau → heure locale du serveur
+                # (naïve) ; naïf → conservé tel quel. Évite de décaler la mesure réelle.
+                if dt.tzinfo is not None:
+                    dt = dt.astimezone()
+                horodatage = dt.strftime("%Y-%m-%d %H:%M:%S")
             except ValueError:
                 raise HTTPException(400, f"Horodatage invalide (ISO attendu) : {horodatage!r}")
         else:
@@ -997,34 +1044,36 @@ def mes_telemetry(payload: dict, request: Request):
         clean.append({"equipement_id": equipement_id, "metric": metric[:80], "valeur": valeur,
                       "unite": str(r.get("unite") or "")[:20],
                       "source": str(r.get("source") or "COLLECTEUR")[:12], "horodatage": horodatage})
-    with db.lock:
+    # v10.1 (audit P1-5) : ingestion + alertes Andon + audit en UNE transaction
+    # (tout-ou-rien — plus aucun état partiel possible en cas d'erreur intermédiaire).
+    with db.transaction():
         for c in clean:
-            db.cur.execute("INSERT INTO telemetry_readings (id, equipement_id, metric, valeur, unite, source, horodatage) VALUES (?,?,?,?,?,?,?)",
-                           (db.next_num("TEL", "telemetry_readings"), c["equipement_id"], c["metric"],
-                            c["valeur"], c["unite"], c["source"], c["horodatage"]))
-        db.conn.commit()
-    for c in clean:
-        seuils = db.rows("SELECT id, valeur_min, valeur_max, niveau FROM telemetry_thresholds "
-                         "WHERE equipement_id=? AND metric=? AND COALESCE(actif,1)=1", (c["equipement_id"], c["metric"]))
-        for s in seuils:
-            vmin, vmax = s["valeur_min"], s["valeur_max"]
-            hors_plage = (vmin is not None and c["valeur"] < float(vmin)) or (vmax is not None and c["valeur"] > float(vmax))
-            if not hors_plage:
-                continue
-            motif = f"[PONT] {c['equipement_id']} · {c['metric']} = {c['valeur']} hors plage [{vmin if vmin is not None else '-∞'} ; {vmax if vmax is not None else '+∞'}]"
-            # Idempotence par PRÉFIXE (équipement · métrique) : la valeur du relevé change
-            # d'un appel à l'autre, une égalité de motif exact créerait un doublon à chaque
-            # dépassement. Une seule alerte ouverte par (équipement, métrique, seuil).
-            prefix = f"[PONT] {c['equipement_id']} · {c['metric']} %"
-            ouvert = db.scalar("SELECT COUNT(*) FROM andon_signals WHERE statut != 'RESOLU' AND motif LIKE ?", (prefix,))
-            if ouvert:
-                continue  # idempotent : pas de duplication tant que l'alerte n'est pas résolue
-            db.execute("INSERT INTO andon_signals (id, atelier, niveau, motif, signal_par, statut, date_signal) VALUES (?,?,?,?,?,?,?)",
-                       (db.next_num("AND", "andon_signals"),
-                        db.scalar("SELECT atelier FROM equipements WHERE id=?", (c["equipement_id"],)) or "A1",
-                        s["niveau"] or "ORANGE", motif, "PONT-collecteur", "OUVERT", date.today().isoformat()))
-            alertes.append(motif)
-    db.log(user["username"] if user else "collecteur-terrain", "TELEMETRY", details=f"{len(clean)} relevés, {len(alertes)} alerte(s)")
+            db.execute("INSERT INTO telemetry_readings (id, equipement_id, metric, valeur, unite, source, horodatage) VALUES (?,?,?,?,?,?,?)",
+                       (db.next_num("TEL", "telemetry_readings"), c["equipement_id"], c["metric"],
+                        c["valeur"], c["unite"], c["source"], c["horodatage"]))
+        # Alertes Andon du lot — même transaction.
+        for c in clean:
+            seuils = db.rows("SELECT id, valeur_min, valeur_max, niveau FROM telemetry_thresholds "
+                             "WHERE equipement_id=? AND metric=? AND COALESCE(actif,1)=1", (c["equipement_id"], c["metric"]))
+            for s in seuils:
+                vmin, vmax = s["valeur_min"], s["valeur_max"]
+                hors_plage = (vmin is not None and c["valeur"] < float(vmin)) or (vmax is not None and c["valeur"] > float(vmax))
+                if not hors_plage:
+                    continue
+                motif = f"[PONT] {c['equipement_id']} · {c['metric']} = {c['valeur']} hors plage [{vmin if vmin is not None else '-∞'} ; {vmax if vmax is not None else '+∞'}]"
+                # Idempotence par PRÉFIXE (équipement · métrique) : la valeur du relevé change
+                # d'un appel à l'autre, une égalité de motif exact créerait un doublon à chaque
+                # dépassement. Une seule alerte ouverte par (équipement, métrique, seuil).
+                prefix = f"[PONT] {c['equipement_id']} · {c['metric']} %"
+                ouvert = db.scalar("SELECT COUNT(*) FROM andon_signals WHERE statut != 'RESOLU' AND motif LIKE ?", (prefix,))
+                if ouvert:
+                    continue  # idempotent : pas de duplication tant que l'alerte n'est pas résolue
+                db.execute("INSERT INTO andon_signals (id, atelier, niveau, motif, signal_par, statut, date_signal) VALUES (?,?,?,?,?,?,?)",
+                           (db.next_num("AND", "andon_signals"),
+                            db.scalar("SELECT atelier FROM equipements WHERE id=?", (c["equipement_id"],)) or "A1",
+                            s["niveau"] or "ORANGE", motif, "PONT-collecteur", "OUVERT", date.today().isoformat()))
+                alertes.append(motif)
+        db.log(user["username"] if user else "collecteur-terrain", "TELEMETRY", details=f"{len(clean)} relevés, {len(alertes)} alerte(s)")
     return {"ingeres": len(clean), "alertes_creees": len(alertes), "alertes": alertes}
 
 
@@ -1045,6 +1094,18 @@ def mes_predictive(request: Request):
         depuis = derniere or "2000-01-01"
         minutes = db.scalar("SELECT COALESCE(SUM(duree_min),0) FROM machine_statuses "
                             "WHERE equipement_id=? AND statut='MARCHE' AND date_debut >= ?", (e["id"], depuis)) or 0
+        # v10.1 (audit) : un état MARCHE encore OUVERT (sans date_fin) contribue aussi,
+        # compté de son début à maintenant — sinon les heures réellement cumulées
+        # sont sous-estimées tant que l'opérateur n'a pas clôturé la plage.
+        ouvert = db.rows("SELECT date_debut, heure_debut FROM machine_statuses "
+                         "WHERE equipement_id=? AND statut='MARCHE' AND date_debut >= ? "
+                         "AND (date_fin IS NULL OR date_fin='')", (e["id"], depuis))
+        for o in ouvert:
+            try:
+                t1 = datetime.fromisoformat(f"{o['date_debut']}T{o['heure_debut'] or '00:00'}:00"[:19])
+                minutes += max(0, int((datetime.utcnow().replace(microsecond=0) - t1).total_seconds() // 60))
+            except ValueError:
+                pass
         heures = float(minutes) / 60.0
         if heures >= seuil:
             dues.append({"equipement_id": e["id"], "designation": e["designation"], "atelier": e["atelier"],
@@ -1431,12 +1492,26 @@ def stocks_indicateurs(request: Request, jours: int = 90):
         "WHERE m.type_mouvement='SORTIE' AND m.created_at >= date('now', ?)", (f"-{j} days",))
     sorties_valeur, sorties_qte = float(sorts[0]["v"]), float(sorts[0]["q"])
     rotation = (sorties_valeur / valeur_stock * (365.0 / j) * 100) if valeur_stock > 0 else None
-    conso_jour = sorties_qte / j
-    couverture = (sum(float(a["stock_actuel"] or 0) for a in articles) / conso_jour) if conso_jour > 0 else None
+    # v10.1 (audit) : la couverture n'est calculée que PAR UNITÉ HOMOGÈNE (m², kg,
+    # pièces…). Additionner des quantités d'unités différentes n'a pas de sens physique :
+    # l'ancien indicateur global « couverture_jours » est retiré au profit d'un
+    # détail par unité, chaque entrée = stock de l'unité / consommation quotidienne
+    # de l'unité sur la fenêtre.
+    stocks_par_unite: dict[str, float] = {}
+    for a in articles:
+        u = (a["unite"] or "sans unité").strip() or "sans unité"
+        stocks_par_unite[u] = stocks_par_unite.get(u, 0.0) + float(a["stock_actuel"] or 0)
+    sorts_par_unite = db.rows(
+        "SELECT COALESCE(a.unite,'sans unité') AS unite, COALESCE(SUM(m.quantite),0) AS q "
+        "FROM mouvements_stock m JOIN articles a ON a.id=m.article_id "
+        "WHERE m.type_mouvement='SORTIE' AND m.created_at >= date('now', ?) GROUP BY a.unite", (f"-{j} days",))
+    couverture_par_unite = {r["unite"]: round(stocks_par_unite.get(r["unite"], 0.0) / (float(r["q"]) / j), 1)
+                            for r in sorts_par_unite if float(r["q"]) > 0}
     return {"jours": j, "nb_articles_actifs": len(articles), "valeur_stock": valeur_stock,
             "articles_sous_min": sous_min, "nb_sous_min": len(sous_min),
             "sorties_valeur": sorties_valeur, "sorties_quantite": sorties_qte,
-            "rotation_annualisee_pct": rotation, "couverture_jours": couverture}
+            "rotation_annualisee_pct": rotation, "couverture_par_unite": couverture_par_unite,
+            "note_couverture": "Couverture calculée par unité homogène (m², kg, pièces…) — aucun total multi-unités."}
 
 
 @router.get("/{model}")
@@ -1670,18 +1745,20 @@ def create_item(model: str, payload: dict, request: Request):
         if err:
             raise HTTPException(400, err)
         data["password_hash"] = Security.hash_password(pwd)
-    try:
-        if model == "utilisateurs":
-            cols = list(data.keys())
-            db.execute(f"INSERT INTO {model} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", tuple(data.values()))
-            item_id = db.scalar("SELECT last_insert_rowid()")
-        else:
-            cols = list(data.keys())
-            db.execute(f"INSERT INTO {model} (id, {', '.join(cols)}) VALUES (?{', ?' * len(cols)})", (item_id, *data.values()))
-    except sqlite3.IntegrityError:
-        raise HTTPException(409, f"Identifiant déjà existant : {item_id}")
-    db.log(user["username"], "CREATE", model, str(item_id))
-    _after_write(db, model, str(item_id), data, user)
+    # v10.1 (audit P1-5) : création + audit + effets métier en UNE transaction.
+    with db.transaction():
+        try:
+            if model == "utilisateurs":
+                cols = list(data.keys())
+                db.execute(f"INSERT INTO {model} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", tuple(data.values()))
+                item_id = db.scalar("SELECT last_insert_rowid()")
+            else:
+                cols = list(data.keys())
+                db.execute(f"INSERT INTO {model} (id, {', '.join(cols)}) VALUES (?{', ?' * len(cols)})", (item_id, *data.values()))
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, f"Identifiant déjà existant : {item_id}")
+        db.log(user["username"], "CREATE", model, str(item_id))
+        _after_write(db, model, str(item_id), data, user)
     return {"id": item_id}
 
 
@@ -1696,6 +1773,13 @@ def update_item(model: str, item_id: str, payload: dict, request: Request):
     user = require(db, request, spec["module"], "can_edit")
     if spec.get("read_only"):
         raise HTTPException(403, "Modèle en lecture seule")
+    # v10.1 (audit P1-2) : la règle no_edit du registre est désormais imposée
+    # côté serveur (mouvements_stock, telemetry_readings…) — elle n'était
+    # auparavant qu'une indication d'affichage frontend.
+    if spec.get("no_edit"):
+        raise HTTPException(403, f"« {spec['label']} » est un registre non modifiable : "
+                                 "l'historique est immuable. Corrigez par une écriture adaptée "
+                                 "(ex. mouvement de stock inverse), jamais en réécrivant le passé.")
     if not db.scalar(f"SELECT COUNT(*) FROM {model} WHERE id=?", (item_id,)):
         raise HTTPException(404, "Introuvable")
     data = sanitize(model, payload)
@@ -1723,9 +1807,12 @@ def update_item(model: str, item_id: str, payload: dict, request: Request):
     if not data:
         raise HTTPException(400, "Aucune donnée à mettre à jour")
     sets = ", ".join(f"{k}=?" for k in data)
-    db.execute(f"UPDATE {model} SET {sets}, updated_at=CURRENT_TIMESTAMP WHERE id=?", (*data.values(), item_id))
-    db.log(user["username"], "UPDATE", model, item_id, str(list(data.keys())))
-    _after_write(db, model, item_id, data, user)
+    # v10.1 (audit P1-5) : écriture + audit + effets métier (_after_write : stock,
+    # journal, OEE, mouvements BR/BL…) en UNE transaction atomique.
+    with db.transaction():
+        db.execute(f"UPDATE {model} SET {sets}, updated_at=CURRENT_TIMESTAMP WHERE id=?", (*data.values(), item_id))
+        db.log(user["username"], "UPDATE", model, item_id, str(list(data.keys())))
+        _after_write(db, model, item_id, data, user)
     return {"id": item_id, "updated": list(data.keys())}
 
 
@@ -1744,21 +1831,42 @@ def delete_item(model: str, item_id: str, request: Request):
         raise HTTPException(404, "Introuvable")
     _delete_garde(db, model, str(item_id))
     bv_facture = db.scalar("SELECT facture_id FROM bons_versement WHERE id=?", (str(item_id),)) if model == "bons_versement" else None
-    lines = spec.get("lines")
-    if lines:
-        db.execute(f"DELETE FROM {lines['table']} WHERE {lines['fk']}=?", (item_id,))
-    db.execute(f"DELETE FROM {model} WHERE id=?", (item_id,))
-    db.log(user["username"], "DELETE", model, item_id)
-    if bv_facture:
-        _recompute_facture_paye(db, bv_facture)
+    # v10.1 (audit P1-5) : lignes + fiche + audit + effets en UNE transaction.
+    with db.transaction():
+        lines = spec.get("lines")
+        if lines:
+            db.execute(f"DELETE FROM {lines['table']} WHERE {lines['fk']}=?", (item_id,))
+        db.execute(f"DELETE FROM {model} WHERE id=?", (item_id,))
+        db.log(user["username"], "DELETE", model, item_id)
+        if bv_facture:
+            _recompute_facture_paye(db, bv_facture)
     return {"ok": True}
 
 
 # ---------- lignes de documents ----------
 
+def _document_lines_frozen(db: DB, model: str, item_id) -> None:
+    """v10.1 (audit P1-3) : les lignes d'un document commercial dont les effets de stock
+    sont déjà tracés sont FIGÉES. Toute correction passe par un nouveau document (ou un
+    mouvement inverse) — jamais par une réécriture silencieuse de l'historique."""
+    row = db.rows(f"SELECT statut FROM {model} WHERE id=?", (str(item_id),))
+    if not row:
+        return
+    st = row[0]["statut"]
+    if model == "bons_livraison" and st == "LIVRÉE":
+        raise HTTPException(409, "Bon de livraison LIVRÉE : lignes figées (sorties de stock déjà tracées). "
+                                 "Créez un nouveau bon de livraison pour corriger la quantité livrée.")
+    if model == "bons_reception" and st in ("CONFORME", "CONFORME AVEC ÉCARTS"):
+        raise HTTPException(409, "Bon de réception validé : lignes figées (entrées de stock déjà tracées). "
+                                 "Corrigez par un nouveau bon ou un retour fournisseur.")
+    if model == "factures" and st == "ANNULÉE":
+        raise HTTPException(409, "Facture annulée : lignes figées (contrepassation déjà comptabilisée).")
+
+
 def _set_lines_cols(db: DB, model: str, item_id, lines: list, lines_spec: dict, fk: str, user: dict):
     """v9.5.0 : remplacement transactionnel des lignes NON tarifées (bons réception / livraison).
     Validation : colonnes whitelistées, quantités numériques finies >= 0, article existant."""
+    _document_lines_frozen(db, model, item_id)
     cols, num = lines_spec["cols"], set(lines_spec.get("num") or [])
     clean = []
     for l in lines:
@@ -1808,6 +1916,7 @@ def set_lines(model: str, item_id: str, payload: dict, request: Request):
     user = require(db, request, MODELS[model]["module"], "can_edit")
     if not db.scalar(f"SELECT COUNT(*) FROM {model} WHERE id=?", (item_id,)):
         raise HTTPException(404, "Document introuvable")
+    _document_lines_frozen(db, model, item_id)
     lines = payload.get("lines") or []
     lines_spec = MODELS[model]["lines"]
     fk = lines_spec["fk"]

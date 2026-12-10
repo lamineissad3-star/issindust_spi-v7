@@ -1042,7 +1042,7 @@ async function renderIndicateursGds(c) {
       <div class="kpi ${d.nb_sous_min ? "bad" : "ok"}"><div class="kpi-label">Articles sous minimum</div><div class="kpi-value">${d.nb_sous_min}</div><div class="kpi-hint">réapprovisionnement requis</div></div>
       <div class="kpi"><div class="kpi-label">Sorties ${d.jours} j (valeur)</div><div class="kpi-value">${fmtDA(d.sorties_valeur)}</div><div class="kpi-hint">${d.sorties_quantite} unité(s)</div></div>
       <div class="kpi"><div class="kpi-label">Rotation annualisée</div><div class="kpi-value">${d.rotation_annualisee_pct == null ? "—" : d.rotation_annualisee_pct.toFixed(1) + " %"}</div></div>
-      <div class="kpi"><div class="kpi-label">Couverture moyenne</div><div class="kpi-value">${d.couverture_jours == null ? "—" : Math.round(d.couverture_jours) + " j"}</div><div class="kpi-hint">stock / consommation quotidienne</div></div>
+      <div class="kpi"><div class="kpi-label">Couverture par unité</div><div class="kpi-value">${(!d.couverture_par_unite || Object.keys(d.couverture_par_unite).length === 0) ? "—" : Object.entries(d.couverture_par_unite).map(([u, j]) => `${Math.round(j)} j ${esc(u)}`).join(" · ")}</div><div class="kpi-hint">par unité homogène (m², kg, pièces…) — jamais de total multi-unités</div></div>
     </div>
     <div class="card"><h3>Articles sous minimum</h3>
       <div class="table-wrap"><table><thead><tr><th>ID</th><th>Désignation</th><th>Stock actuel</th><th>Stock min</th><th>Manque</th></tr></thead>

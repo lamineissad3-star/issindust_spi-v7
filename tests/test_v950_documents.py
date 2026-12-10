@@ -254,7 +254,7 @@ class DocumentsV950Tests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         d = r.json()
         for key in ("valeur_stock", "nb_articles_actifs", "articles_sous_min",
-                    "rotation_annualisee_pct", "couverture_jours"):
+                    "rotation_annualisee_pct", "couverture_par_unite", "note_couverture"):
             self.assertIn(key, d)
         self.assertEqual(d["jours"], 90)
         # bornage fenêtre : 0 et 4000 -> 400

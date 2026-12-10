@@ -34,8 +34,8 @@ class Paths:
 
 
 class Config:
-    VERSION = "10.0.0"
-    CODENAME = "PONT"
+    VERSION = "10.1.0"
+    CODENAME = "BLINDAGE"
     PATHS = Paths()
     HOST = "127.0.0.1"
     PORT = 8787

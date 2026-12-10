@@ -8,6 +8,7 @@ import logging
 import os
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import date, datetime
 from typing import Any
 
@@ -32,6 +33,10 @@ class DB:
         logging.basicConfig(filename=Config.PATHS.log_file, level=logging.INFO,
                             format="%(asctime)s %(levelname)s %(message)s")
         self.lock = threading.RLock()
+        # v10.1 : profondeur de transaction — 0 = chaque execute()/log() commit
+        # individuellement (comportement historique) ; > 0 = écritures groupées
+        # dans une transaction explicite ouverte par transaction().
+        self._txn_depth = 0
         self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")
@@ -129,6 +134,15 @@ class DB:
             self.conn.execute(idx)
         self._migrate()
         self.conn.commit()
+        # v10.1 : unicité des références de mouvements de stock — garantit l'idempotence
+        # des écritures BR/BL (une référence "BL:{bon}:{ligne}" ne peut exister deux fois).
+        # Une base historique contenant des doublons refuserait l'index : non bloquant.
+        try:
+            self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_mvt_reference_unique "
+                              "ON mouvements_stock(reference) WHERE reference IS NOT NULL AND reference != ''")
+            self.conn.commit()
+        except sqlite3.OperationalError:
+            logging.warning("Index unique mouvements_stock.reference non créé (doublons historiques ?)")
         self.conn.execute("PRAGMA optimize")
 
     def _migrate(self) -> None:
@@ -217,7 +231,33 @@ class DB:
     def execute(self, sql: str, params: tuple = ()) -> None:
         with self.lock:
             self.cur.execute(sql, params)
-            self.conn.commit()
+            # v10.1 : à l'intérieur d'une transaction explicite, on ne commit PAS
+            # — l'appelant décide (tout-ou-rien pour les effets métier multi-étapes).
+            if self._txn_depth == 0:
+                self.conn.commit()
+
+    @contextmanager
+    def transaction(self):
+        """v10.1 : transaction atomique. Tout ce qui est écrit via execute()/log()
+        dans le bloc est validé ensemble, ou annulé ensemble en cas d'exception.
+        Ré-entrante (savepoints implicites via compteur de profondeur) ; le verrou
+        applicatif est conservé pendant tout le bloc pour empêcher tout écrivain
+        concurrent d'intercaler ses propres écritures."""
+        with self.lock:
+            if self._txn_depth == 0:
+                self.conn.execute("BEGIN IMMEDIATE")
+            self._txn_depth += 1
+            try:
+                yield self
+            except BaseException:
+                self._txn_depth -= 1
+                if self._txn_depth == 0:
+                    self.conn.rollback()
+                raise
+            else:
+                self._txn_depth -= 1
+                if self._txn_depth == 0:
+                    self.conn.commit()
 
     def scalar(self, sql: str, params: tuple = ()) -> Any:
         with self.lock:
@@ -254,7 +294,9 @@ class DB:
                                              str(row["action"] or ""), str(row["entity"] or ""),
                                              str(row["entity_id"] or ""), str(row["details"] or ""))
             self.cur.execute("UPDATE logs SET entry_hash=? WHERE id=?", (entry_hash, row_id))
-            self.conn.commit()
+            # v10.1 : commit différé dans une transaction explicite (cf. execute()).
+            if self._txn_depth == 0:
+                self.conn.commit()
         logging.info("%s | %s | %s | %s", user, action, entity, entity_id)
 
     def verify_audit_chain(self) -> dict:

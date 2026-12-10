@@ -2,6 +2,78 @@
 
 Format : Keep a Changelog (conventions usuelles). Versionnement sémantique.
 
+## [10.1.0] — BLINDAGE (correctifs issus d'un audit externe de sécurité et d'intégrité)
+
+> Un audit indépendant de la v10.0.0 a identifié 5 défauts prioritaires (P1) et plusieurs
+> points secondaires. Cette version les corrige et ajoute une suite de non-régression dédiée.
+
+### Corrigé — contrôle d'accès (audit P1-1)
+- `POST /api/mes/telemetry` : une **session utilisateur** ne contourne plus ni le changement de
+  mot de passe initial obligatoire (403), ni les permissions de module — `can_create` sur le
+  module équipements exigée (l'ADMIN passe toujours). La clé API terrain reste limitée à cette
+  seule ingestion.
+
+### Corrigé — immutabilité imposée serveur (audit P1-2)
+- La règle `no_edit` du registre est désormais **bloquante côté API** (403) : `mouvements_stock`,
+  `telemetry_readings` et tout modèle marqué non modifiable ne peuvent plus être réécrits via PATCH.
+  Correction d'un mouvement = écriture inverse, jamais réécriture de l'historique.
+
+### Corrigé — documents commerciaux validés (audit P1-3)
+- Les lignes d'un **bon de livraison LIVRÉE**, d'un **bon de réception validé** (CONFORME /
+  CONFORME AVEC ÉCARTS) et d'une **facture ANNULÉE** sont **figées** (409). Les effets de stock
+  correspondants ne peuvent plus être désynchronisés par une réécriture silencieuse des lignes.
+
+### Corrigé — intégrité référentielle (audit P1-4)
+- La suppression d'une fiche référencée par une autre est **refusée (409)** : le garde générique
+  parcourt les 44 modèles du registre (champs `ref_model`) — un client lié à une facture ou une
+  opportunité ne peut plus être supprimé ; on le désactive.
+
+### Corrigé — atomicité des effets métier (audit P1-5)
+- Nouveau contexte `db.transaction()` (BEGIN IMMEDIATE, ré-entrant, verrou conservé) ; `execute()`
+  et `log()` n'commitent plus à l'intérieur. **Création, modification, suppression et télémétrie**
+  regroupent désormais écriture + effets (stock, journal 411/44571/70x, mouvements BR/BL, OEE,
+  Andon) + audit chaîné en **une transaction tout-ou-rien**.
+- **Index UNIQUE** sur `mouvements_stock.reference` (hors vide) — garantit l'idempotence des
+  écritures BR/BL au niveau de la base elle-même.
+
+### Corrigé — télémétrie & indicateurs
+- **Horodatages avec fuseau** (ex. `+01:00`) convertis en heure locale du serveur avant stockage —
+  le classement chronologique n'est plus décalé.
+- **États MARCHE ouverts** (sans date_fin) comptent désormais dans les heures cumulées de la
+  maintenance prévisionnelle déterministe.
+- **Couverture de stock par unité homogène** : l'indicateur global `couverture_jours` (qui
+  additionnait m², kg et pièces) est remplacé par `couverture_par_unite` + note explicite.
+
+### Sécurité
+- Comparaison de la clé API terrain en **temps constant** (`secrets.compare_digest`).
+- **Échec ferme** : une empreinte de mot de passe sans séparateur PBKDF2 n'est plus acceptée
+  comme mot de passe en clair.
+- Collecteur : clé API résolue `--api-key` > variable d'environnement `ISSINDUST_TERRAIN_KEY` >
+  **saisie masquée** (getpass) — elle ne finit plus obligatoirement dans l'historique du shell.
+- `SECURITY.md` : procédure de copie manuelle corrigée (serveur arrêté, risque WAL documenté,
+  manifeste renommé honnêtement « hachage de vérification »).
+
+### Documentation
+- README : **44 modèles** (pas 34), **quatre suites / 66 tests** (pas 24), avertissement
+  « données de démonstration = exemples et hypothèses », manifeste ≠ signature.
+- `MISE_A_JOUR.md` réaligné sur la version publiée.
+- Vérification de la mention **ISO 9001:2026** auprès de la source officielle : l'édition 2026
+  (6ᵉ) est bien **publiée le 16/09/2026** (iso.org, transition jusqu'au 30/09/2029) — la mention
+  du pied de page est correcte et conservée.
+
+### Limitations connues (déclarées, non masquées)
+- Le collecteur ne lit pas encore les automates directement (pymodbus / OPC UA documentés pour
+  le branchement réel) ; les métriques et unités restent des chaînes libres — un dictionnaire
+  contrôlé des métriques est recommandé avant le branchement physique.
+- La collecte distante (autre poste que 127.0.0.1) nécessiterait HTTPS — non configuré.
+
+### Tests
+- Nouvelle suite `tests/test_v101_blindage.py` : **14 tests** reproduisant chaque constat d'audit
+  (403 sans permission, 403 `must_change_pwd`, 403 sur registres immuables, 409 lignes figées BL/BR,
+  409 suppression référencée, conversion fuseau, MARCHE ouvert compté, couverture par unité,
+  échec ferme mot de passe clair).
+- **66/66 PASS** (14 + 13 + 26 + 13) en un seul processus ; smoke serveur réel OK.
+
 ## [10.0.0] — PONT (couche terrain : télémétrie machines, Andon automatique, maintenance prévisionnelle déterministe)
 
 > Réponse concrète à la proposition d'architecture MES multi-langages : rester

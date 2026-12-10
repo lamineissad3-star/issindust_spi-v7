@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import random
 import sys
 from datetime import datetime
@@ -93,10 +94,20 @@ def main() -> int:
     p.add_argument("--csv", help="fichier CSV de relevés")
     p.add_argument("--demo", metavar="EQUIPEMENT_ID", help="mode démonstration pour un équipement")
     p.add_argument("--n", type=int, default=12, help="nb de relevés en mode démo (défaut 12)")
-    p.add_argument("--api-key", required=True, help="clé API générée dans l'application (ADMIN)")
+    # v10.1 (audit) : la clé n'est plus obligatoire en ligne de commande — elle finirait
+    # dans l'historique du shell et la liste des processus. Ordre de résolution :
+    # --api-key > variable d'environnement ISSINDUST_TERRAIN_KEY > saisie masquée (getpass).
+    p.add_argument("--api-key", default=None, help="clé API (déconseillé : utilisez ISSINDUST_TERRAIN_KEY ou la saisie masquée)")
     p.add_argument("--url", default=DEFAULT_URL, help=f"URL du logiciel (défaut {DEFAULT_URL})")
     p.add_argument("--batch", type=int, default=200, help="taille des lots (défaut 200)")
     args = p.parse_args()
+
+    api_key = args.api_key or os.environ.get("ISSINDUST_TERRAIN_KEY") or ""
+    if not api_key:
+        import getpass
+        api_key = getpass.getpass("Clé API terrain (saisie masquée) : ")
+    if not api_key.strip():
+        p.error("aucune clé API fournie (--api-key, ISSINDUST_TERRAIN_KEY ou saisie masquée)")
 
     if bool(args.csv) == bool(args.demo):
         p.error("fournir exactement une source : --csv OU --demo")
@@ -111,7 +122,7 @@ def main() -> int:
     if not releves:
         print("Rien à envoyer.")
         return 0
-    envoyer(args.url, args.api_key, releves, max(1, min(args.batch, 1000)))
+    envoyer(args.url, api_key, releves, max(1, min(args.batch, 1000)))
     return 0
 
 

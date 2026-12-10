@@ -31,8 +31,11 @@ class Security:
     def verify_password(password: str, stored_hash: str) -> bool:
         if not stored_hash:
             return False
+        # v10.1 (audit) : échec ferme — une empreinte sans séparateur PBKDF2 n'est
+        # plus acceptée comme mot de passe en clair (comparaison équivalente à un
+        # contournement de la politique). Toute empreinte doit être PBKDF2-HMAC-SHA256.
         if "$" not in stored_hash:
-            return secrets.compare_digest(password, stored_hash)
+            return False
         salt, expected = stored_hash.split("$", 1)
         digest = hashlib.pbkdf2_hmac(
             "sha256", password.encode("utf-8"), salt.encode("utf-8"), Config.PBKDF2_ITERATIONS
