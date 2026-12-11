@@ -34,7 +34,7 @@ class Paths:
 
 
 class Config:
-    VERSION = "10.1.0"
+    VERSION = "10.1.1"
     CODENAME = "BLINDAGE"
     PATHS = Paths()
     HOST = "127.0.0.1"

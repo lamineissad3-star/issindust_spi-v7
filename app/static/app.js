@@ -647,7 +647,11 @@ async function formModal(model, id, defaults = {}) {
     const fd = new FormData(e.target);
     const body = {};
     for (const [k, f] of Object.entries(spec.fields)) {
-      if (!(k in fd) && f.type !== "password") continue;
+      // v10.1.1 : fd.has(k) — l'opérateur `in` teste les propriétés de l'objet JS,
+      // pas les champs d'un FormData ; il renvoyait toujours false et le corps de la
+      // requête ne contenait donc que le mot de passe (erreur « Champs obligatoires
+      // manquants » sur toute création avec champ requis).
+      if (!fd.has(k) && f.type !== "password") continue;
       const raw = fd.get(k);
       if (f.type === "password") { if (raw) body[k] = raw; continue; }
       if (raw === "" && f.type === "number") body[k] = 0;

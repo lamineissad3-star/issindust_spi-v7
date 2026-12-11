@@ -2,6 +2,15 @@
 
 Format : Keep a Changelog (conventions usuelles). Versionnement sémantique.
 
+## [10.1.1] — BLINDAGE (correctif interface)
+
+### Corrigé — création/modification via les formulaires de l'interface
+- **Tous les formulaires** (Nouveau/Modifier) envoyaient un corps de requête réduit au seul
+  mot de passe : le code testait la présence d'un champ avec l'opérateur JavaScript `in`
+  (`"username" in fd`), qui ne fonctionne pas sur un `FormData` (il faut `fd.has(k)`).
+  Symptôme visible : « Champs obligatoires manquants: username » à la création d'un utilisateur
+  alors que tous les champs étaient remplis. Corrigé partout (`fd.has`), cache-busting 10.1.1.
+
 ## [10.1.0] — BLINDAGE (correctifs issus d'un audit externe de sécurité et d'intégrité)
 
 > Un audit indépendant de la v10.0.0 a identifié 5 défauts prioritaires (P1) et plusieurs
