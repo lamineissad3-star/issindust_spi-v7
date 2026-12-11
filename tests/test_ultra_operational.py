@@ -312,6 +312,13 @@ class UltraOperationalTests(unittest.TestCase):
         })
         self.assertEqual(created.status_code, 200, created.text)
         uid = created.json()["id"]
+        # v10.2.0 « HABILITATION » : un nouveau compte reçoit le profil de son rôle.
+        # Le scénario teste un compte « dashboard seul » : on repart donc de zéro
+        # (toutes les permissions du profil COMMERCIAL mises à 0) avant les assertions.
+        for mod in Config.MODULES:
+            self.assertEqual(self.client.post("/api/admin/permissions/commercial-test", json={
+                "permissions": {mod: {"can_view": 0, "can_create": 0, "can_edit": 0, "can_delete": 0}},
+            }).status_code, 200)
         user_client = TestClient(app, raise_server_exceptions=False)
         try:
             login = user_client.post("/api/auth/login", json={

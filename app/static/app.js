@@ -389,6 +389,7 @@ async function renderModel(c, model) {
       <span class="spacer"></span>
       <span class="badge info">${data.total} enregistrement(s)</span>
       <button class="btn btn-sm" id="m-export">⬇ CSV</button>
+      ${model === "utilisateurs" ? `<button class="btn btn-sm" id="m-hab" title="Matrice d'habilitation par rôle (v10.2.0)">🏅 Habilitations</button>` : ""}
       ${PRINT_CONFIG[model] ? `<button class="btn btn-sm" id="m-print" title="Imprimer le document sélectionné">🖨 Imprimer</button>` : ""}
       ${spec.read_only ? "" : `<button class="btn btn-primary btn-sm" id="m-new">＋ Nouveau</button>`}
     </div>
@@ -413,6 +414,7 @@ async function renderModel(c, model) {
     printDoc(model, sel);
   };
   if ($("#m-new")) $("#m-new").onclick = () => formModal(model, null);
+  if ($("#m-hab")) $("#m-hab").onclick = () => habilitationsModal();
   $("#m-search").oninput = debounce((e) => { view.q = e.target.value; view.offset = 0; route(); }, 350);
   $("#m-prev").onclick = () => { view.offset = Math.max(0, offset - pageSize); route(); };
   $("#m-next").onclick = () => { if (offset + data.items.length < data.total) { view.offset = offset + pageSize; route(); } };
@@ -528,6 +530,52 @@ async function loadRefNames(model, items) {
     if (f.type === "ref") out[k] = names[f.ref_model] || {};
   }
   return out;
+}
+
+/* ---------- v10.2.0 « HABILITATION » : matrice RBAC par rôle ---------- */
+async function habilitationsModal() {
+  let prof, users;
+  try {
+    prof = await api("/admin/role-profiles");
+    users = await api("/utilisateurs?limit=200");
+  } catch (e) { toast(e.message || "Chargement impossible", "err"); return; }
+  const lvlBadge = (n) => n === "TOTALE"
+    ? `<span style="color:var(--i-ok,green);font-weight:700">✔ TOTALE</span>`
+    : n === "LECTURE SEULE"
+      ? `<span style="color:var(--i-warn,#d90);font-weight:700">👁 LECTURE</span>`
+      : `<span style="color:var(--i-muted);font-weight:700">✖ REFUSÉE</span>`;
+  const matrices = prof.roles_list.map((role) => {
+    const mods = prof.roles[role] || {};
+    const rows = prof.modules.map((m) => {
+      const p = mods[m] || {};
+      return `<tr><td>${p.label || m}</td><td style="text-align:right">${lvlBadge(p.niveau)}</td></tr>`;
+    }).join("");
+    return `<details ${role === "ADMIN" ? "open" : ""}>
+      <summary style="cursor:pointer;font-weight:700;padding:6px 0">🎖 ${esc(role)} — ${Object.values(mods).filter((p) => p.niveau === "TOTALE").length} module(s) en habilitation totale</summary>
+      <table style="width:100%"><tbody>${rows}</tbody></table>
+    </details><hr style="border:none;border-top:1px solid var(--i-muted);opacity:.3">`;
+  }).join("");
+  const userOptions = (users.items || []).map((u) => `<option value="${esc(u.username)}">${esc(u.username)} — ${esc(u.role || "")}</option>`).join("");
+  openModal("🏅 Habilitations par rôle — matrice v10.2.0", `
+    <p style="margin-bottom:10px;color:var(--i-muted)">Chaque utilisateur reçoit automatiquement, à sa création ou au changement de son rôle, le profil d'habilitation ci-dessous. L'ADMIN peut ensuite affiner chaque compte.</p>
+    ${matrices}
+    <div class="card" style="margin-top:14px">
+      <h3>Réappliquer le profil du rôle à un utilisateur</h3>
+      <p style="color:var(--i-muted)">Répare les comptes créés avant la v10.2.0 (accès refusé partout) et réinitialise toute personnalisation manuelle.</p>
+      <div style="display:flex;gap:8px;align-items:center">
+        <select id="hab-user" style="flex:1">${userOptions}</select>
+        <button class="btn btn-primary" id="hab-apply">Réappliquer</button>
+      </div>
+      <p id="hab-result" style="margin-top:8px"></p>
+    </div>`, true);
+  $("#hab-apply").onclick = async () => {
+    const uname = $("#hab-user").value;
+    if (!uname) { toast("Aucun utilisateur sélectionné", "err"); return; }
+    try {
+      const r = await api(`/admin/role-profile/${encodeURIComponent(uname)}`, { method: "POST", body: {} });
+      $("#hab-result").innerHTML = `<b style="color:var(--i-ok,green)">✔ Profil « ${esc(r.role)} » réappliqué à ${esc(r.username)} — ${r.modules_accordes} module(s) accordé(s). L'utilisateur doit se reconnecter.</b>`;
+    } catch (e) { $("#hab-result").innerHTML = `<b style="color:var(--i-err,red)">✖ ${esc(e.message || "Échec")}</b>`; }
+  };
 }
 
 /* ---------- formulaire ---------- */

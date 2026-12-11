@@ -19,6 +19,7 @@ from .engines import (MoteurABC, MoteurAsset, MoteurBATNA, MoteurBreakeven, Mote
                       run_monte_carlo)
 from .models import MODELS
 from .security import Security, guard
+from .roles import ROLE_MATRIX, apply_role_profile, describe as describe_role_profiles  # v10.2.0 HABILITATION
 
 router = APIRouter(prefix="/api")
 
@@ -1393,6 +1394,33 @@ def set_permissions(username: str, payload: dict, request: Request):
     return {"ok": True}
 
 
+# --- v10.2.0 « HABILITATION » : profils d'habilitation par rôle (RBAC) ---
+
+@router.get("/admin/role-profiles")
+def get_role_profiles(request: Request):
+    """Matrice d'habilitation complète par rôle (pour l'interface et les revues
+    d'habilitation ISO 9001 §7.1.2 « compétences »)."""
+    db: DB = request.app.state.db
+    require(db, request, "admin")
+    return {"roles": describe_role_profiles(), "modules": list(Config.MODULES), "roles_list": list(ROLE_MATRIX.keys())}
+
+
+@router.post("/admin/role-profile/{username}")
+def reset_role_profile(username: str, request: Request):
+    """Réapplique le profil d'habilitation du rôle actuel de l'utilisateur —
+    remplace intégralement ses permissions dérivées. Utile pour les comptes
+    créés avant v10.2.0 (ex. réparation d'un compte « accès refusé partout »)."""
+    db: DB = request.app.state.db
+    user = require(db, request, "admin", "can_edit")
+    row = db.rows("SELECT username, role FROM utilisateurs WHERE username=?", (username,))
+    if not row:
+        raise HTTPException(404, f"Utilisateur introuvable : {username}")
+    role = row[0]["role"]
+    n = apply_role_profile(db, username, role)
+    db.log(user["username"], "ROLE_PROFILE", "utilisateurs", username, f"role={role} modules={n}")
+    return {"ok": True, "username": username, "role": role, "modules_accordes": n}
+
+
 @router.post("/admin/settings")
 def set_settings(payload: dict, request: Request):
     db: DB = request.app.state.db
@@ -1744,8 +1772,7 @@ def create_item(model: str, payload: dict, request: Request):
         err = Security.policy_error(pwd, str(data.get("username") or ""))
         if err:
             raise HTTPException(400, err)
-        data["password_hash"] = Security.hash_password(pwd)
-    # v10.1 (audit P1-5) : création + audit + effets métier en UNE transaction.
+        data["password_hash"] = Security.hash_password(pwd)    # v10.1 (audit P1-5) : création + audit + effets métier en UNE transaction.
     with db.transaction():
         try:
             if model == "utilisateurs":
@@ -1759,6 +1786,10 @@ def create_item(model: str, payload: dict, request: Request):
             raise HTTPException(409, f"Identifiant déjà existant : {item_id}")
         db.log(user["username"], "CREATE", model, str(item_id))
         _after_write(db, model, str(item_id), data, user)
+        # v10.2.0 « HABILITATION » : le profil d'habilitation du rôle est appliqué
+        # automatiquement à la création (fini les nouveaux comptes sans aucun accès).
+        if model == "utilisateurs":
+            apply_role_profile(db, str(data["username"]), str(data.get("role") or "PRODUCTION"))
     return {"id": item_id}
 
 
@@ -1797,6 +1828,7 @@ def update_item(model: str, item_id: str, payload: dict, request: Request):
     if model == "utilisateurs":
         if data.get("role") and data["role"] not in Config.ROLES:
             raise HTTPException(400, f"Rôle invalide : {data['role']}. Rôles admis : {', '.join(Config.ROLES)}.")
+        old_role = db.scalar("SELECT role FROM utilisateurs WHERE id=?", (item_id,))
         if payload.get("password"):
             current_username = db.scalar("SELECT username FROM utilisateurs WHERE id=?", (item_id,)) or ""
             err = Security.policy_error(payload["password"], str(data.get("username", current_username)))
@@ -1807,12 +1839,23 @@ def update_item(model: str, item_id: str, payload: dict, request: Request):
     if not data:
         raise HTTPException(400, "Aucune donnée à mettre à jour")
     sets = ", ".join(f"{k}=?" for k in data)
+    # v10.2.0 : la table `utilisateurs` n'a pas de colonne updated_at (DDL historique)
+    # — le PATCH d'un utilisateur échouait en 500 depuis l'origine. On adapte le SET.
+    has_updated_at = bool(db.scalar("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name='updated_at'", (str(model),)))
+    if has_updated_at:
+        sets += ", updated_at=CURRENT_TIMESTAMP"
     # v10.1 (audit P1-5) : écriture + audit + effets métier (_after_write : stock,
     # journal, OEE, mouvements BR/BL…) en UNE transaction atomique.
     with db.transaction():
-        db.execute(f"UPDATE {model} SET {sets}, updated_at=CURRENT_TIMESTAMP WHERE id=?", (*data.values(), item_id))
+        db.execute(f"UPDATE {model} SET {sets} WHERE id=?", (*data.values(), item_id))
         db.log(user["username"], "UPDATE", model, item_id, str(list(data.keys())))
         _after_write(db, model, item_id, data, user)
+        # v10.2.0 « HABILITATION » : changement de rôle => le nouveau profil est
+        # appliqué (remplace les permissions précédentes dérivées de l'ancien rôle).
+        if model == "utilisateurs" and data.get("role") and data["role"] != old_role:
+            uname = db.scalar("SELECT username FROM utilisateurs WHERE id=?", (item_id,))
+            if uname:
+                apply_role_profile(db, str(uname), str(data["role"]))
     return {"id": item_id, "updated": list(data.keys())}
 
 
@@ -1831,6 +1874,10 @@ def delete_item(model: str, item_id: str, request: Request):
         raise HTTPException(404, "Introuvable")
     _delete_garde(db, model, str(item_id))
     bv_facture = db.scalar("SELECT facture_id FROM bons_versement WHERE id=?", (str(item_id),)) if model == "bons_versement" else None
+    # v10.2.0 : suppression d'un utilisateur => purge de ses permissions et sessions.
+    deleted_username = None
+    if model == "utilisateurs":
+        deleted_username = db.scalar("SELECT username FROM utilisateurs WHERE id=?", (item_id,))
     # v10.1 (audit P1-5) : lignes + fiche + audit + effets en UNE transaction.
     with db.transaction():
         lines = spec.get("lines")
@@ -1838,6 +1885,9 @@ def delete_item(model: str, item_id: str, request: Request):
             db.execute(f"DELETE FROM {lines['table']} WHERE {lines['fk']}=?", (item_id,))
         db.execute(f"DELETE FROM {model} WHERE id=?", (item_id,))
         db.log(user["username"], "DELETE", model, item_id)
+        if deleted_username:
+            db.execute("DELETE FROM user_permissions WHERE username=?", (deleted_username,))
+            db.execute("DELETE FROM sessions WHERE username=?", (deleted_username,))
         if bv_facture:
             _recompute_facture_paye(db, bv_facture)
     return {"ok": True}

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Point d'entrée applicatif ISSINDUST-SPI v10.1.1 BLINDAGE."""
+"""Point d'entrée applicatif ISSINDUST-SPI v10.2.0 HABILITATION."""
 from __future__ import annotations
 
 import os

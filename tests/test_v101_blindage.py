@@ -75,7 +75,7 @@ class BlindageV101Tests(unittest.TestCase):
     def test_01_version_codename(self):
         h = self.client.get("/health").json()
         self.assertEqual(h["version"], Config.VERSION)
-        self.assertEqual(h["codename"], "BLINDAGE")
+        self.assertEqual(h["codename"], Config.CODENAME)  # v10.2.0 : dynamique
 
     # ---------- P1-1 : télémétrie, contrôle d'accès ----------
 

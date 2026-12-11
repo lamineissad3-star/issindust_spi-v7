@@ -1,4 +1,4 @@
-# ISSINDUST-SPI v10.1.0 « BLINDAGE »
+# ISSINDUST-SPI v10.2.0 « HABILITATION »
 
 Système de Pilotage Industriel web local pour ISSINDUST — transformation de verre plat, Béjaïa, Algérie.
 
@@ -69,7 +69,7 @@ Campagne de régression locale :
 python -m unittest discover -s tests -v
 ```
 
-Quatre suites couvrent le logiciel : `tests/test_ultra_operational.py` (26 scénarios d'intégration dont un passage Monte Carlo à 500 000 itérations), `tests/test_v950_documents.py` (13), `tests/test_v100_pont.py` (13, couche terrain) et `tests/test_v101_blindage.py` (14, correctifs d'audit : contrôle d'accès, immutabilité, intégrité référentielle, atomicité). Résultats en sandbox : **66/66 PASS**. Vérifiez toujours le compte exact sur la version publiée.
+Cinq suites couvrent le logiciel : `tests/test_ultra_operational.py` (26 scénarios d'intégration dont un passage Monte Carlo à 500 000 itérations), `tests/test_v950_documents.py` (13), `tests/test_v100_pont.py` (13, couche terrain), `tests/test_v101_blindage.py` (14, correctifs d'audit : contrôle d'accès, immutabilité, intégrité référentielle, atomicité) et `tests/test_v102_profils.py` (10, matrice d'habilitation par rôle). Résultats en sandbox : **76/76 PASS**. Vérifiez toujours le compte exact sur la version publiée.
 
 ## Données de démonstration
 
@@ -86,6 +86,7 @@ Quatre suites couvrent le logiciel : `tests/test_ultra_operational.py` (26 scén
   Service GDS, Service Opérations Méthodes Production, Service Gestion d'Actifs, Service MQHSE),
   intégration des 5 documents commerciaux (BR/BL/BV/Facture pro-format/Facture — impression incluse),
   pipeline commercial pondéré, demandes d'achat, indicateurs GDS — voir [DOCUMENTS_COMMERCIAUX.md](docs/DOCUMENTS_COMMERCIAUX.md)
+- **v10.2.0 « HABILITATION »** : matrice d'habilitation RBAC par rôle — 8 rôles (ADMIN, DIRECTION, ACHATS, COMMERCIAL, MAGASINIER, PRODUCTION, MAINTENANCE, MQHSE), profil appliqué automatiquement à la création et au changement de rôle, bouton 🏅 Habilitations (visualisation de la matrice + réparation des comptes anciens), correction du PATCH utilisateur qui échouait en 500 depuis l'origine, 76 tests
 - **v10.1.0 « BLINDAGE »** : correctifs issus d'un audit externe — contrôle d'accès télémétrie
   (permissions + changement de mot de passe initial imposés), immutabilité `no_edit` imposée serveur,
   lignes figées des documents commerciaux validés, intégrité référentielle à la suppression (409),

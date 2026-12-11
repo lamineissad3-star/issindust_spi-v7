@@ -2,6 +2,38 @@
 
 Format : Keep a Changelog (conventions usuelles). Versionnement sémantique.
 
+## [10.2.0] — HABILITATION (matrice RBAC par rôle)
+
+### Ajouté — habilitation automatique des nouveaux utilisateurs
+- **Matrice d'habilitation par rôle** (`app/roles.py`) : chaque rôle possède un profil
+  d'accès par module (TOTALE / LECTURE SEULE / REFUSÉE), appliqué automatiquement à la
+  **création** d'un utilisateur, au **changement de rôle**, et sur demande via le nouveau
+  bouton **🏅 Habilitations** de la liste Utilisateurs (Administration).
+  - ADMIN : tous les modules, sans exception.
+  - DIRECTION : Direction Générale, Finance, Gouvernance, Industrie 5.0 (totales) ;
+    Administration (refusée) ; le reste en lecture seule.
+  - ACHATS : Approvisionnements (totale), GDS (lecture), reste refusé.
+  - COMMERCIAL : Service Commercial (totale), Approvisionnements + GDS (lecture), reste refusé.
+  - MAGASINIER : GDS (totale), Approvisionnements (lecture), reste refusé.
+  - PRODUCTION : Opérations Méthodes Production (totale), Gestion d'Actifs + GDS + MQHSE (lecture), reste refusé.
+  - MAINTENANCE *(nouveau rôle)* : Gestion d'Actifs + Industrie 5.0 (totales), Production + GDS + MQHSE (lecture), reste refusé.
+  - MQHSE *(nouveau rôle)* : Service MQHSE + Industrie 5.0 (totales), Production + Actifs + GDS (lecture), reste refusé.
+- Nouveaux endpoints : `GET /api/admin/role-profiles` (matrice lisible) et
+  `POST /api/admin/role-profile/{username}` (réapplication du profil — répare les comptes
+  créés avant v10.2.0 dont l'accès était refusé partout). L'ADMIN peut toujours affiner
+  les permissions d'un compte via l'endpoint de permissions existant.
+- Suppression d'un utilisateur : ses permissions et sessions sont purgées (transaction).
+
+### Corrigé
+- **PATCH d'un utilisateur échouait en 500 depuis l'origine** : la table `utilisateurs`
+  n'a pas de colonne `updated_at` (DDL historique) et la route générique l'incluait
+  systématiquement dans le `UPDATE`. Le SET s'adapte désormais à la table réelle.
+
+### Tests
+- Nouvelle suite `tests/test_v102_profils.py` (10 tests) : périmètre exact des 8 rôles,
+  refus effectifs, changement de rôle, réparation d'un compte ancien format, purge à la
+  suppression. **76 tests** au total (5 suites).
+
 ## [10.1.1] — BLINDAGE (correctif interface)
 
 ### Corrigé — création/modification via les formulaires de l'interface

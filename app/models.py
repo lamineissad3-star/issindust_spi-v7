@@ -618,7 +618,7 @@ MODELS: dict[str, dict] = {
         "fields": {
             "username": FIELD("Identifiant", required=True),
             "password": FIELD("Mot de passe", "password"),
-            "role": FIELD("Rôle", "combo", ["ADMIN", "DIRECTION", "ACHATS", "COMMERCIAL", "MAGASINIER", "PRODUCTION"], default="PRODUCTION"),
+            "role": FIELD("Rôle", "combo", ["ADMIN", "DIRECTION", "ACHATS", "COMMERCIAL", "MAGASINIER", "PRODUCTION", "MAINTENANCE", "MQHSE"], default="PRODUCTION"),
             "nom": FIELD("Nom complet"),
             "actif": FIELD("Actif", "bool", default=1),
         },

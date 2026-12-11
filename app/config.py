@@ -34,8 +34,8 @@ class Paths:
 
 
 class Config:
-    VERSION = "10.1.1"
-    CODENAME = "BLINDAGE"
+    VERSION = "10.2.0"
+    CODENAME = "HABILITATION"
     PATHS = Paths()
     HOST = "127.0.0.1"
     PORT = 8787
@@ -57,7 +57,7 @@ class Config:
         "equipements", "finance", "gouvernance", "qms", "i5", "admin",
     ]
 
-    ROLES = ["ADMIN", "DIRECTION", "ACHATS", "COMMERCIAL", "MAGASINIER", "PRODUCTION"]
+    ROLES = ["ADMIN", "DIRECTION", "ACHATS", "COMMERCIAL", "MAGASINIER", "PRODUCTION", "MAINTENANCE", "MQHSE"]
 
     SESSION_TTL_HOURS = 12
     PBKDF2_ITERATIONS = 260_000
